@@ -34,6 +34,15 @@ controller_interface::CallbackReturn DownThenStand::on_init() {
     auto_declare<double>("kp", 10.0);
     auto_declare<double>("kd", 2.0);
     auto_declare<double>("duration", 3.0);
+    // Default: Unitree drives (PD in the drives). Effort-only hardware such
+    // as Gazebo: ["effort"], then the PD torque is computed here.
+    auto_declare<std::vector<std::string>>(
+        "command_interfaces",
+        {hardware_interface::HW_IF_EFFORT,
+         hardware_interface::HW_IF_PROPORTIONAL_GAIN,
+         hardware_interface::HW_IF_DERIVATIVE_GAIN,
+         hardware_interface::HW_IF_POSITION,
+         hardware_interface::HW_IF_VELOCITY});
 
   } catch (const std::exception &e) {
     RCLCPP_ERROR(get_node()->get_logger(),
@@ -53,6 +62,24 @@ controller_interface::CallbackReturn DownThenStand::on_configure(
   kp_ = get_node()->get_parameter("kp").as_double();
   kd_ = get_node()->get_parameter("kd").as_double();
   duration_ = get_node()->get_parameter("duration").as_double();
+  command_interfaces_param_ =
+      get_node()->get_parameter("command_interfaces").as_string_array();
+  auto has = [this](const char *name) {
+    return std::find(command_interfaces_param_.begin(),
+                     command_interfaces_param_.end(),
+                     name) != command_interfaces_param_.end();
+  };
+  if (!has(hardware_interface::HW_IF_EFFORT)) {
+    RCLCPP_ERROR(get_node()->get_logger(),
+                 "command_interfaces must contain 'effort'");
+    return controller_interface::CallbackReturn::ERROR;
+  }
+  hardware_pd_ = has(hardware_interface::HW_IF_PROPORTIONAL_GAIN) &&
+                 has(hardware_interface::HW_IF_DERIVATIVE_GAIN) &&
+                 has(hardware_interface::HW_IF_POSITION) &&
+                 has(hardware_interface::HW_IF_VELOCITY);
+  RCLCPP_INFO(get_node()->get_logger(), "Joint PD %s",
+              hardware_pd_ ? "in the drives" : "computed here (effort only)");
 
   if (joint_names_.empty() || target_pos1.size() < 12 ||
       target_pos2.size() < 12) {
@@ -163,13 +190,9 @@ DownThenStand::command_interface_configuration() const {
   config.type = controller_interface::interface_configuration_type::INDIVIDUAL;
 
   for (const auto &joint : joint_names_) {
-    config.names.push_back(joint + "/" + hardware_interface::HW_IF_EFFORT);
-    config.names.push_back(joint + "/" +
-                           hardware_interface::HW_IF_PROPORTIONAL_GAIN);
-    config.names.push_back(joint + "/" +
-                           hardware_interface::HW_IF_DERIVATIVE_GAIN);
-    config.names.push_back(joint + "/" + hardware_interface::HW_IF_POSITION);
-    config.names.push_back(joint + "/" + hardware_interface::HW_IF_VELOCITY);
+    for (const auto &itf : command_interfaces_param_) {
+      config.names.push_back(joint + "/" + itf);
+    }
   }
   return config;
 }
@@ -252,26 +275,31 @@ void DownThenStand::send_command_to_hardware(
     const Vector12d &desired_position) {
 
   for (size_t i = 0; i < pin_joint_names_.size(); ++i) {
+    const std::string &joint = pin_joint_names_[i];
+    if (!hardware_pd_) {
+      // Effort-only hardware: gravity compensation + PD computed here,
+      // clamped to the URDF effort limit
+      const double limit = pin_model_.effortLimit[6 + i];
+      double tau = ff_torque[i] + kp_ * (desired_position[i] - q_[7 + i]) -
+                   kd_ * q_dot_[6 + i];
+      if (limit > 0.0) tau = std::clamp(tau, -limit, limit);
+      std::ignore =
+          cmd_map_.at(joint + "/" + hardware_interface::HW_IF_EFFORT)
+              ->set_value(tau);
+      continue;
+    }
+    std::ignore = cmd_map_.at(joint + "/" + hardware_interface::HW_IF_EFFORT)
+                      ->set_value(ff_torque[i]);
     std::ignore =
-        cmd_map_
-            .at(pin_joint_names_[i] + "/" + hardware_interface::HW_IF_EFFORT)
-            ->set_value(ff_torque[i]);
-    std::ignore = cmd_map_
-                      .at(pin_joint_names_[i] + "/" +
-                          hardware_interface::HW_IF_PROPORTIONAL_GAIN)
-                      ->set_value(kp_);
-    std::ignore = cmd_map_
-                      .at(pin_joint_names_[i] + "/" +
-                          hardware_interface::HW_IF_DERIVATIVE_GAIN)
-                      ->set_value(kd_);
+        cmd_map_.at(joint + "/" + hardware_interface::HW_IF_PROPORTIONAL_GAIN)
+            ->set_value(kp_);
     std::ignore =
-        cmd_map_
-            .at(pin_joint_names_[i] + "/" + hardware_interface::HW_IF_POSITION)
-            ->set_value(desired_position[i]);
-    std::ignore =
-        cmd_map_
-            .at(pin_joint_names_[i] + "/" + hardware_interface::HW_IF_VELOCITY)
-            ->set_value(0.);
+        cmd_map_.at(joint + "/" + hardware_interface::HW_IF_DERIVATIVE_GAIN)
+            ->set_value(kd_);
+    std::ignore = cmd_map_.at(joint + "/" + hardware_interface::HW_IF_POSITION)
+                      ->set_value(desired_position[i]);
+    std::ignore = cmd_map_.at(joint + "/" + hardware_interface::HW_IF_VELOCITY)
+                      ->set_value(0.);
   }
 }
 

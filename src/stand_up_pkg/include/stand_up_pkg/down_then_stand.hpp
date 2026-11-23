@@ -55,6 +55,11 @@ private:
   double kp_;       // param
   double kd_;       // param
   double duration_; // param
+  // Command interfaces claimed per joint (param). With position/velocity/
+  // proportional/derivative the drives run the PD; with effort only the PD
+  // torque is computed here.
+  std::vector<std::string> command_interfaces_param_;
+  bool hardware_pd_ = true;
 
   bool done_;
   Vector12d q_init_;
