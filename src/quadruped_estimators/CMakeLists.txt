@@ -23,10 +23,15 @@ find_package(tf2_ros REQUIRED)
 find_package(geometry_msgs REQUIRED)
 
 include(FetchContent)
+# Only the InEKF sources are needed (compiled into this library below).
+# SOURCE_SUBDIR points to a folder without a CMakeLists.txt, so InEKF's own
+# project is not added: its library and example programs are not built (they
+# were written into this package's source folder as bin/ and lib/).
 FetchContent_Declare(
   inekf
   GIT_REPOSITORY https://github.com/RossHartley/invariant-ekf.git
   GIT_TAG master
+  SOURCE_SUBDIR do_not_build
 )
 FetchContent_MakeAvailable(inekf)
 FetchContent_GetProperties(inekf SOURCE_DIR inekf_source_dir)
