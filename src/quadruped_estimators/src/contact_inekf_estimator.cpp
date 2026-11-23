@@ -14,12 +14,13 @@
 namespace quadruped_estimators {
 
 namespace {
-const std::array<const char *, 12> kJointNames = {
+// Defaults (Unitree Go2). Other robots set joint_names / foot_frames.
+const std::vector<std::string> kDefaultJointNames = {
     "FL_hip_joint",  "FL_thigh_joint", "FL_calf_joint",
     "FR_hip_joint",  "FR_thigh_joint", "FR_calf_joint",
     "RL_hip_joint",  "RL_thigh_joint", "RL_calf_joint",
     "RR_hip_joint",  "RR_thigh_joint", "RR_calf_joint"};
-const std::array<const char *, 4> kFootFrameNames = {"FL_foot", "FR_foot",
+const std::vector<std::string> kDefaultFootFrames = {"FL_foot", "FR_foot",
                                                      "RL_foot", "RR_foot"};
 } // namespace
 
@@ -45,8 +46,11 @@ ContactInEKFEstimator::state_interface_configuration() const {
     config.names.push_back("imu_sensor/angular_velocity.z");
   }
 
-  for (const auto &joint : kJointNames) {
-    config.names.push_back(std::string(joint) + "/position");
+  // copy first: as_string_array() refers into the temporary Parameter
+  const std::vector<std::string> joints =
+      get_node()->get_parameter("joint_names").as_string_array();
+  for (const auto &joint : joints) {
+    config.names.push_back(joint + "/position");
   }
 
   return config;
@@ -70,6 +74,9 @@ controller_interface::CallbackReturn ContactInEKFEstimator::on_init() {
   auto_declare<bool>("auto_initial_pose", true);
   auto_declare<double>("initial_height", 0.095);
   auto_declare<std::string>("base_frame", "base");
+  // fl, fr, rl, rr order; 3 joints per leg
+  auto_declare<std::vector<std::string>>("joint_names", kDefaultJointNames);
+  auto_declare<std::vector<std::string>>("foot_frames", kDefaultFootFrames);
   auto_declare<std::string>("imu_frame", "imu_link");
 
   // InEKF noise (tune for your IMU / robot)
@@ -110,6 +117,15 @@ ContactInEKFEstimator::on_configure(const rclcpp_lifecycle::State &) {
   initial_height_ = node->get_parameter("initial_height").as_double();
   base_frame_ = node->get_parameter("base_frame").as_string();
   imu_frame_ = node->get_parameter("imu_frame").as_string();
+  joint_names_ = node->get_parameter("joint_names").as_string_array();
+  foot_frames_ = node->get_parameter("foot_frames").as_string_array();
+  if (joint_names_.size() != 12 || foot_frames_.size() != 4) {
+    RCLCPP_ERROR(node->get_logger(),
+                 "joint_names needs 12 entries and foot_frames 4 (fl, fr, "
+                 "rl, rr), got %zu and %zu",
+                 joint_names_.size(), foot_frames_.size());
+    return controller_interface::CallbackReturn::ERROR;
+  }
 
   noise_gyro_ = node->get_parameter("noise_gyro").as_double();
   noise_accel_ = node->get_parameter("noise_accel").as_double();
@@ -181,18 +197,17 @@ ContactInEKFEstimator::on_configure(const rclcpp_lifecycle::State &) {
             ok = false;
           }
         }
-        for (size_t i = 0; i < kFootFrameNames.size(); ++i) {
-          if (!model->existFrame(kFootFrameNames[i])) {
+        for (const auto &f : foot_frames_) {
+          if (!model->existFrame(f)) {
             RCLCPP_ERROR(get_node()->get_logger(),
-                         "Frame '%s' not found in the URDF",
-                         kFootFrameNames[i]);
+                         "Frame '%s' not found in the URDF", f.c_str());
             ok = false;
           }
         }
-        for (size_t i = 0; i < kJointNames.size(); ++i) {
-          if (!model->existJointName(kJointNames[i])) {
+        for (const auto &j : joint_names_) {
+          if (!model->existJointName(j)) {
             RCLCPP_ERROR(get_node()->get_logger(),
-                         "Joint '%s' not found in the URDF", kJointNames[i]);
+                         "Joint '%s' not found in the URDF", j.c_str());
             ok = false;
           }
         }
@@ -201,12 +216,12 @@ ContactInEKFEstimator::on_configure(const rclcpp_lifecycle::State &) {
         }
 
         imu_frame_id_ = model->getFrameId(imu_frame_);
-        for (size_t i = 0; i < kFootFrameNames.size(); ++i) {
-          foot_frame_ids_[i] = model->getFrameId(kFootFrameNames[i]);
+        for (size_t i = 0; i < foot_frames_.size(); ++i) {
+          foot_frame_ids_[i] = model->getFrameId(foot_frames_[i]);
         }
-        for (size_t i = 0; i < kJointNames.size(); ++i) {
+        for (size_t i = 0; i < joint_names_.size(); ++i) {
           joint_q_idx_[i] =
-              model->joints[model->getJointId(kJointNames[i])].idx_q();
+              model->joints[model->getJointId(joint_names_[i])].idx_q();
         }
         q_ = pinocchio::neutral(*model);
 

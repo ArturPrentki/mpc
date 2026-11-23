@@ -96,6 +96,8 @@ def generate_launch_description():
             '/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
             '/imu@sensor_msgs/msg/Imu[gz.msgs.IMU',
         ],
+        # Gazebo's true odometry, kept apart from the estimator's /odom
+        remappings=[('/odom', '/ground_truth/odom')],
         output='screen'
     )
 

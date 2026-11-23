@@ -96,6 +96,10 @@ private:
 
   // ---- cached from the URDF (written before urdf_received_ is set) --------
   std::string base_frame_{"base"};
+  // Leg joints (3 per leg) and foot frames, in foot-contact order
+  // fl, fr, rl, rr (the order of wbc_control_msgs/FootContactFlags)
+  std::vector<std::string> joint_names_;
+  std::vector<std::string> foot_frames_;
   std::string imu_frame_{"imu_link"};
   pinocchio::FrameIndex imu_frame_id_{0};
   std::array<pinocchio::FrameIndex, 4> foot_frame_ids_{};
