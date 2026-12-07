@@ -98,6 +98,17 @@
         <origin rpy="0 0 0" xyz="0 0 0"/>
     </joint>
 
+    <!-- External MicroStrain 3DM-CV7 on top of the trunk (real robot,
+         external_imu:=true). Mounted upside down; the driver's
+         use_enu_frame: false already turns its data into x forward, y left,
+         z up, so the frame here is not rotated. Measured position. -->
+    <joint name="cv7_joint" type="fixed">
+        <parent link="trunk"/>
+        <child link="cv7_link"/>
+        <origin rpy="0 0 0" xyz="-0.05 0 0.099"/>
+    </joint>
+    <link name="cv7_link"/>
+
     <link name="imu_link">
         <inertial>
             <mass value="0.001"/>

@@ -21,6 +21,7 @@ find_package(pinocchio REQUIRED)
 find_package(wbc_control_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
 
 include(FetchContent)
 # Only the InEKF sources are needed (compiled into this library below).
@@ -64,6 +65,7 @@ ament_target_dependencies(
   realtime_tools
   tf2_ros
   geometry_msgs
+  sensor_msgs
   "wbc_control_msgs"
 )
 target_link_libraries(quadruped_estimators

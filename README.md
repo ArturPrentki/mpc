@@ -87,3 +87,33 @@ ros2 run quadruped_teleop teleop
 Ctrl-C in the teleop switches back to `stand_up`. To stop the motors
 completely, deactivate the controllers or stop the launch; the
 `whole_body_controller` damps the joints when deactivated.
+
+### External IMU (MicroStrain 3DM-CV7)
+
+The Go2 can use a CV7 mounted on top of the trunk instead of its built-in
+IMU. The CV7 is plugged into the robot's Jetson, which runs only the
+MicroStrain driver (`config/microstrain.yml`; setup of the Jetson image,
+network and driver: `docs/SETUP.md` on the `real-imu-inekf-setup` branch of
+`ArturPrentki/ahrs`). The driver publishes `/imu/data_raw` at 500 Hz; the
+estimator reads it from the topic.
+
+- **Same ROS domain** as the Jetson (37): set `ROS_DOMAIN_ID=37` in the
+  container that runs the stack. The Jetson runs nothing else, so there is no
+  clash.
+- **DDS must reach the network:** `fastdds.xml` only allows `lo`. If the
+  container uses it (`echo $FASTRTPS_DEFAULT_PROFILES_FILE`), the IMU topic
+  never arrives; unset the variable or add the port to the Jetson in
+  `interfaceWhiteList`.
+- Check the stream before starting: `ros2 topic hz /imu/data_raw --no-daemon`
+  (about 500 Hz).
+
+Launch with `external_imu:=true` (after releasing sport mode as above):
+
+```bash
+ros2 launch go2_description launch.mujoco.py real_robot:=true network_interface:=enx08beac225241 external_imu:=true
+```
+
+The estimator then uses `/imu/data_raw` and the `cv7_link` frame (x −0.05 m,
+z +0.099 m from the trunk; the upside-down mounting is handled by the driver
+with `use_enu_frame: false`). It calibrates for 4 s when it starts: keep the
+robot completely still until `InEKF initialised` appears in the log.

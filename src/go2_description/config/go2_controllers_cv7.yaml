@@ -1,0 +1,18 @@
+# External MicroStrain 3DM-CV7 IMU instead of the Go2's built-in IMU.
+# Loaded on top of go2_controllers.yaml (and go2_controllers_real.yaml) by
+#   ros2 launch go2_description launch.mujoco.py real_robot:=true external_imu:=true ...
+# The CV7 is read from the topic published by the driver on the robot's
+# Jetson (config/microstrain.yml), on the same ROS_DOMAIN_ID as this stack.
+# Values as tested on the real robot (IMU side) on the ahrs branch
+# real-imu-inekf-setup.
+
+state_estimator:
+  ros__parameters:
+    imu_source: "topic"
+    imu_topic: "/imu/data_raw"      # scaled gyro + accel at 500 Hz; orientation not used
+    imu_timeout: 0.2                # [s] hold the estimate if the IMU is silent
+    imu_max_dt: 0.05                # [s] larger stamp gaps use the loop period
+    imu_calibrate_on_start: true    # robot must be completely still at activation
+    imu_calibration_samples: 2000   # 4 s at 500 Hz
+    imu_frame: "cv7_link"           # CV7 pose in the URDF (robot.xacro)
+    noise_kinematics: 0.02

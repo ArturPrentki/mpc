@@ -17,6 +17,10 @@ def launch_setup(context, *args, **kwargs):
     env_domain = os.environ.get('UNITREE_DOMAIN', '1').strip()
     real_arg = context.launch_configurations['real_robot'].strip().lower()
     real_robot = real_arg == 'true' if real_arg else env_domain == '0'
+    # External CV7 IMU (topic from the robot's Jetson) instead of the built-in one
+    external_imu = context.launch_configurations['external_imu'].lower() == 'true'
+    if external_imu and not real_robot:
+        raise RuntimeError("external_imu:=true is for the real robot (real_robot:=true)")
     env_interface = os.environ.get('UNITREE_NETWORK_INTERFACE', '').strip()
     network_interface = (
         context.launch_configurations['network_interface'].strip()
@@ -30,7 +34,8 @@ def launch_setup(context, *args, **kwargs):
     print(f"[go2 launch] {'REAL ROBOT' if real_robot else 'Mujoco'}: "
           f"network_interface={network_interface}, "
           f"domain={'0' if real_robot else '1'}, "
-          f"require_sport_mode_off={'true' if real_robot else 'false'}")
+          f"require_sport_mode_off={'true' if real_robot else 'false'}, "
+          f"imu={'external CV7 (/imu/data_raw)' if external_imu else 'built-in'}")
 
     xacro_file = os.path.join(pkg_path, 'xacro', 'robot.xacro')
     robot_description = xacro.process_file(
@@ -48,6 +53,8 @@ def launch_setup(context, *args, **kwargs):
     param_files = [os.path.join(config_dir, 'go2_controllers.yaml')]
     if real_robot:
         param_files.append(os.path.join(config_dir, 'go2_controllers_real.yaml'))
+    if external_imu:
+        param_files.append(os.path.join(config_dir, 'go2_controllers_cv7.yaml'))
     param_file_args = []
     for f in param_files:
         param_file_args += ["--param-file", f]
@@ -161,6 +168,10 @@ def generate_launch_description():
             'network_interface', default_value='',
             description='Ethernet port wired to the Go2. '
                         'Default: UNITREE_NETWORK_INTERFACE, else lo'),
+        DeclareLaunchArgument(
+            'external_imu', default_value='false',
+            description='true: use the external CV7 IMU (/imu/data_raw from '
+                        'the Jetson) instead of the built-in one (real robot)'),
         DeclareLaunchArgument(
             'rviz', default_value='true', description='Start RViz'),
         OpaqueFunction(function=launch_setup),
