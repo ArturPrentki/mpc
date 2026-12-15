@@ -25,6 +25,27 @@ struct VelocityCommand {
   double wz = 0.0;  // [rad/s]
 };
 
+// Corrections added to the planner's references, e.g. by a learned policy
+// (residual RL). All zero (the default) leaves the planner unchanged. Values
+// are clamped to the limits in LocomotionConfig::residual_limits; non-finite
+// values are treated as zero.
+struct PlannerResidual {
+  // Foothold offset per foot in the yaw-aligned base frame [m] (x, y).
+  // Empty means zero for every foot.
+  std::vector<Eigen::Vector2d> foothold;
+  double body_height = 0.0;  // [m] added to the body height reference
+  double roll = 0.0;         // [rad] body roll reference
+  double pitch = 0.0;        // [rad] body pitch reference
+  double step_height = 0.0;  // [m] added to the swing apex height
+};
+
+struct ResidualLimits {
+  double foothold = 0.06;     // [m] per axis
+  double body_height = 0.04;  // [m]
+  double orientation = 0.15;  // [rad] roll and pitch
+  double step_height = 0.04;  // [m]
+};
+
 struct LocomotionConfig {
   GaitConfig gait;
   double step_height = 0.08;  // [m]
@@ -49,6 +70,9 @@ struct LocomotionConfig {
 
   double body_height_offset = 0.0;  // [m] added to the nominal height
 
+  ResidualLimits residual_limits;
+  double min_step_height = 0.02;  // [m] lower bound with a residual
+
   double output_dt = 0.005;       // [s] spacing of the trajectory points
   double output_horizon = 0.25;   // [s] length of the trajectory sent
 };
@@ -72,9 +96,14 @@ public:
 
   // Returns nullptr if the MPC failed (the WBC then keeps/fades the last one).
   std::shared_ptr<Trajectory> update(const PlannerInput &input,
-                                     const VelocityCommand &command);
+                                     const VelocityCommand &command,
+                                     const PlannerResidual &residual = {});
 
   const GaitScheduler &gait() const { return gait_; }
+  const LocomotionConfig &config() const { return config_; }
+  const RobotModel &robot() const { return robot_; }
+  // The residual used by the last update(), after clamping.
+  const PlannerResidual &residual() const { return residual_; }
 
 private:
   struct Reference {
@@ -87,6 +116,7 @@ private:
   // Foot position at absolute time t (stance: fixed point, swing: curve)
   SwingSample footAt(int foot, double t) const;
   void updateCommand(double t, const VelocityCommand &request, bool pushed);
+  void setResidual(const PlannerResidual &residual);
   // Body position and heading that put the nominal stance on the given feet
   // (least-squares fit of the nominal foot pattern to the feet).
   void fitStanceAnchor(const std::vector<Eigen::Vector3d> &feet,
@@ -106,6 +136,8 @@ private:
   double ground_z_ = 0.0;
 
   VelocityCommand cmd_;
+  PlannerResidual residual_;
+  double step_height_ = 0.0;  // with the residual
   double last_time_ = 0.0;
   double inactive_since_ = 0.0;
   bool initialized_ = false;

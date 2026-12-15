@@ -38,6 +38,10 @@ public:
   bool swingInterval(int foot, double t, double &liftoff,
                      double &touchdown) const;
 
+  // Phase of foot f in its gait cycle at t, in [0, 1): 0 at liftoff, the
+  // swing ends at 1 - duty_factor. 0 if the gait has not started.
+  double footPhase(int foot, double t) const;
+
   double swingDuration() const { return swing_; }
   double stanceDuration() const { return config_.cycle_time - swing_; }
   int numFeet() const { return static_cast<int>(config_.phase_offsets.size()); }

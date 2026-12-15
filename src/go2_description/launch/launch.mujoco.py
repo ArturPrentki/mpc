@@ -1,4 +1,5 @@
 import os
+import tempfile
 
 import xacro
 from ament_index_python.packages import get_package_share_directory
@@ -48,6 +49,27 @@ def launch_setup(context, *args, **kwargs):
     param_files = [os.path.join(config_dir, 'go2_controllers.yaml')]
     if real_robot:
         param_files.append(os.path.join(config_dir, 'go2_controllers_real.yaml'))
+
+    # Residual RL policy on top of the MPC (docs/rl_residual.md)
+    rl_policy = context.launch_configurations['rl_policy'].strip()
+    if rl_policy:
+        rl_policy = os.path.abspath(os.path.expanduser(rl_policy))
+        if not os.path.isfile(rl_policy):
+            raise RuntimeError(f"rl_policy not found: {rl_policy}")
+        scale_arg = context.launch_configurations['rl_residual_scale'].strip()
+        # Real robot: start with the plain MPC unless a scale is given, then
+        # raise it with `ros2 param set /whole_body_controller rl.residual_scale X`
+        scale = float(scale_arg) if scale_arg else (0.0 if real_robot else 1.0)
+        param_files.append(os.path.join(config_dir, 'go2_controllers_rl.yaml'))
+        overlay = tempfile.NamedTemporaryFile(
+            'w', prefix='go2_rl_', suffix='.yaml', delete=False)
+        overlay.write(
+            "whole_body_controller:\n  ros__parameters:\n    rl:\n"
+            f"      enabled: true\n      policy_path: \"{rl_policy}\"\n"
+            f"      residual_scale: {scale}\n")
+        overlay.close()
+        param_files.append(overlay.name)
+        print(f"[go2 launch] residual RL policy {rl_policy}, residual_scale={scale}")
     param_file_args = []
     for f in param_files:
         param_file_args += ["--param-file", f]
@@ -163,5 +185,13 @@ def generate_launch_description():
                         'Default: UNITREE_NETWORK_INTERFACE, else lo'),
         DeclareLaunchArgument(
             'rviz', default_value='true', description='Start RViz'),
+        DeclareLaunchArgument(
+            'rl_policy', default_value='',
+            description='ONNX residual policy (rl/scripts/export_onnx.py). '
+                        'Empty: plain MPC'),
+        DeclareLaunchArgument(
+            'rl_residual_scale', default_value='',
+            description='0..1, scales the policy residual. Default: 1 in '
+                        'Mujoco, 0 on the real robot (raise at run time)'),
         OpaqueFunction(function=launch_setup),
     ])

@@ -294,3 +294,57 @@ whole_body_controller:
       default_value: 0.15
       description: "[m/s] while standing, start stepping to catch the robot
         when the body moves faster than this (pushes); 0 disables"
+
+  # ---------------------------------------------- residual RL policy --------
+  # A learned policy (ONNX) corrects the MPC's footholds, body height,
+  # roll/pitch and step height every planner tick (see
+  # docs/rl_residual.md). Needs a build with ONNX Runtime.
+  rl:
+    enabled:
+      type: bool
+      default_value: false
+      description: "Run the residual policy in the planner thread"
+    policy_path:
+      type: string
+      default_value: ""
+      description: "ONNX file exported by rl/scripts/export_onnx.py (input
+        'obs' [1, observation size], output 'actions' [1, action size])"
+    residual_scale:
+      type: double
+      default_value: 1.0
+      description: "Multiplies the policy's residual: 0 = plain MPC, 1 = as
+        trained. Raise gradually on hardware. Can be changed at run time"
+      validation:
+        bounds<>: [0.0, 1.0]
+    observation_version:
+      type: int
+      default_value: 1
+      description: "Observation layout the policy was trained with; must match
+        the controller's (kObservationVersion)"
+    limits:
+      foothold:
+        type: double
+        default_value: 0.06
+        description: "[m] max foothold correction per axis (must match training)"
+      body_height:
+        type: double
+        default_value: 0.04
+        description: "[m] max body height correction (must match training)"
+      orientation:
+        type: double
+        default_value: 0.15
+        description: "[rad] max body roll/pitch reference (must match training)"
+      step_height:
+        type: double
+        default_value: 0.04
+        description: "[m] max step height correction (must match training)"
+    observation:
+      lin_vel_scale:
+        type: double
+        default_value: 2.0
+      ang_vel_scale:
+        type: double
+        default_value: 0.25
+      joint_vel_scale:
+        type: double
+        default_value: 0.05

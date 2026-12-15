@@ -1,0 +1,23 @@
+# Residual RL policy settings, loaded on top of go2_controllers.yaml by
+#   ros2 launch go2_description launch.mujoco.py rl_policy:=<policy.onnx>
+# (the launch file adds rl.enabled / rl.policy_path / rl.residual_scale).
+#
+# The limits and observation scales MUST be the values the policy was
+# trained with: rl/scripts/export_onnx.py writes them next to the .onnx
+# (<policy>.yaml) and the training reads them from this file, so change
+# them here, then retrain. Training also uses controller_manager.update_rate
+# from go2_controllers.yaml as its WBC rate (500 Hz).
+
+whole_body_controller:
+  ros__parameters:
+    rl:
+      observation_version: 1
+      limits:
+        foothold: 0.06
+        body_height: 0.04
+        orientation: 0.15
+        step_height: 0.04
+      observation:
+        lin_vel_scale: 2.0
+        ang_vel_scale: 0.25
+        joint_vel_scale: 0.05
