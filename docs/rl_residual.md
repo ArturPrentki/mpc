@@ -58,7 +58,13 @@ The training environment builds its controller from
 command limits, safety limits and the WBC rate (`update_rate`, 500 Hz) are
 those of the robot. Change them there, not in the training code.
 
-## 1. Install (Isaac Lab container, e.g. `gardo-isaaclab` on RDRC061)
+## 1. Install
+
+Easiest: the training container in `rl/docker/` (Isaac Lab and everything
+below in one image, see `rl/docker/README.md`). The rest of this section
+installs into an existing Isaac Lab environment instead.
+
+### Into an existing Isaac Lab environment
 
 The GPU must work first (RDRC061: reboot, check `nvidia-smi`).
 

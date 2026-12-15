@@ -1,0 +1,9 @@
+.git
+**/build
+**/install
+**/log
+logs
+outputs
+**/__pycache__
+**/*.egg-info
+legacy
