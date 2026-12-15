@@ -68,17 +68,25 @@ installs into an existing Isaac Lab environment instead.
 
 The GPU must work first (RDRC061: reboot, check `nvidia-smi`).
 
+Same steps as `rl/docker/Dockerfile`. Pinocchio's C++ libraries go into a
+separate folder, **not** into Isaac Sim's Python. Their pip packages require
+NumPy >= 2 and would break Isaac Sim, which ships NumPy 1.x.
+
 ```bash
 cd <repo>
-./isaaclab.sh -p -m pip install pin cmeel-eigen cmeel-urdfdom-headers pybind11 scikit-build-core pyyaml onnxruntime
-./isaaclab.sh -p -m pip install --no-build-isolation ./src/whole_body_controller/python
+./isaaclab.sh -p -c "import numpy; print('numpy==' + numpy.__version__)" | grep '^numpy==' > /tmp/constraints.txt
+./isaaclab.sh -p -m pip install -c /tmp/constraints.txt pybind11 scikit-build-core pyyaml onnxruntime pytest
+export WBC_DEPS_PREFIX=$HOME/wbc-deps
+./isaaclab.sh -p -m pip install --target $WBC_DEPS_PREFIX libpinocchio cmeel-eigen cmeel-urdfdom-headers
+./isaaclab.sh -p -m pip install -c /tmp/constraints.txt --no-build-isolation ./src/whole_body_controller/python
 ./isaaclab.sh -p -m pytest src/whole_body_controller/python/tests rl/tests -q
 ```
 
-(`isaaclab.sh` is in the Isaac Lab checkout; inside the official container
-`python` may already be Isaac Lab's interpreter.) `--no-build-isolation`
-matters: the module must be built against the same `pin` that is installed.
-The build fetches OSQP v0.6.3 and osqp-eigen from GitHub.
+`isaaclab.sh` is in the Isaac Lab checkout. `WBC_DEPS_PREFIX` is needed only
+while building: the module finds the libraries at that path afterwards, so
+don't move the folder. The build fetches OSQP v0.6.3 and osqp-eigen from
+GitHub. Outside Isaac Sim (any Python with NumPy 2), `pip install pin
+cmeel-eigen cmeel-urdfdom-headers` into the same Python also works.
 
 ## 2. Train
 
