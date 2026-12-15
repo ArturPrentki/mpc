@@ -23,9 +23,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Everything below uses Isaac Lab's Python
 SHELL ["/bin/bash", "-c"]
+# Keep Isaac Sim's numpy: nothing installed into its Python may upgrade it.
+RUN ${ISAACLAB_PATH}/isaaclab.sh -p -c \
+        "import numpy; print('numpy==' + numpy.__version__)" | grep '^numpy==' > /tmp/constraints.txt && \
+    cat /tmp/constraints.txt && \
+    ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install --no-cache-dir -c /tmp/constraints.txt \
+        "cmake>=3.25" ninja pybind11 scikit-build-core pyyaml onnxruntime pytest
+
+# Pinocchio's C++ libraries (pip/cmeel) go into their own folder, NOT into
+# Isaac Sim's site-packages: their boost package requires numpy >= 2. wbc_py
+# links them (rpath), it never imports them.
+ENV WBC_DEPS_PREFIX=/opt/wbc-deps
 RUN ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install --no-cache-dir \
-        pin cmeel-eigen cmeel-urdfdom-headers pybind11 scikit-build-core \
-        pyyaml onnxruntime pytest
+        --target ${WBC_DEPS_PREFIX} libpinocchio cmeel-eigen cmeel-urdfdom-headers
 
 # Only what training needs: the controller sources (bindings + tests), the
 # robot description and config, and the RL task.
@@ -37,7 +47,7 @@ COPY rl rl
 COPY docs/rl_residual.md docs/rl_residual.md
 
 RUN rm -rf src/whole_body_controller/python/build && \
-    ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install --no-cache-dir \
+    ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install --no-cache-dir -c /tmp/constraints.txt \
         --no-build-isolation ./src/whole_body_controller/python && \
     rm -rf src/whole_body_controller/python/build
 

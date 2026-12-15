@@ -7,7 +7,9 @@ name = "wbc_py"
 version = "0.1.0"
 description = "Python bindings of the quadruped whole-body controller and MPC (wbc_core), batched for RL"
 requires-python = ">=3.9"
-dependencies = ["numpy", "pyyaml", "pin>=3.0"]
+# Pinocchio is linked, not imported: install `pin` (or `libpinocchio` into a
+# WBC_DEPS_PREFIX folder) before building; see CMakeLists.txt.
+dependencies = ["numpy", "pyyaml"]
 
 [tool.scikit-build]
 wheel.packages = ["wbc_py"]

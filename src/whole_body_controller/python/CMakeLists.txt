@@ -18,10 +18,25 @@ endif()
 get_filename_component(WBC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 
 find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
-# Pinocchio / Eigen installed with pip (cmeel) live in <site-packages>/cmeel.prefix
-execute_process(
-  COMMAND "${Python_EXECUTABLE}" -c "import cmeel; print(cmeel.__path__[0] + '/../cmeel.prefix')"
-  OUTPUT_VARIABLE CMEEL_PREFIX OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+# Pinocchio / Eigen from pip (cmeel) live in <prefix>/cmeel.prefix:
+#  * WBC_DEPS_PREFIX: a separate `pip install --target <dir> libpinocchio ...`
+#    folder, kept out of the interpreter's site-packages (Isaac Sim: its numpy
+#    1.x would be upgraded by the cmeel packages otherwise);
+#  * else the interpreter's own site-packages (`pip install pin`).
+set(WBC_DEPS_PREFIX "$ENV{WBC_DEPS_PREFIX}" CACHE PATH
+  "pip --target folder holding cmeel.prefix (libpinocchio, cmeel-eigen, ...)")
+if(WBC_DEPS_PREFIX)
+  set(CMEEL_PREFIX "${WBC_DEPS_PREFIX}/cmeel.prefix")
+  if(NOT EXISTS "${CMEEL_PREFIX}")
+    message(FATAL_ERROR "WBC_DEPS_PREFIX: ${CMEEL_PREFIX} does not exist")
+  endif()
+  set(WBC_RPATH "${CMEEL_PREFIX}/lib")
+else()
+  execute_process(
+    COMMAND "${Python_EXECUTABLE}" -c "import cmeel; print(cmeel.__path__[0] + '/../cmeel.prefix')"
+    OUTPUT_VARIABLE CMEEL_PREFIX OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  set(WBC_RPATH "$ORIGIN/../cmeel.prefix/lib")
+endif()
 if(CMEEL_PREFIX AND EXISTS "${CMEEL_PREFIX}")
   get_filename_component(CMEEL_PREFIX "${CMEEL_PREFIX}" ABSOLUTE)
   list(APPEND CMAKE_PREFIX_PATH "${CMEEL_PREFIX}")
@@ -63,8 +78,7 @@ if(NOT osqp_FOUND)
 endif()
 FetchContent_Declare(osqp_eigen
   GIT_REPOSITORY https://github.com/robotology/osqp-eigen.git
-  GIT_TAG v0.11.0
-  SYSTEM)
+  GIT_TAG v0.11.0)  # no SYSTEM: needs CMake >= 3.25 (Ubuntu 22.04 has 3.22)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(OSQPEIGEN_RUN_Valgrind_tests OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS OFF)
@@ -96,7 +110,7 @@ if(OpenMP_CXX_FOUND)
 endif()
 if(CMEEL_PREFIX)
   # find libpinocchio / libboost from the pip packages at run time
-  set_target_properties(_wbc PROPERTIES INSTALL_RPATH "$ORIGIN/../cmeel.prefix/lib"
+  set_target_properties(_wbc PROPERTIES INSTALL_RPATH "${WBC_RPATH}"
     BUILD_WITH_INSTALL_RPATH OFF)
 endif()
 
