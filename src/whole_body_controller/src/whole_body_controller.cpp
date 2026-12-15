@@ -162,6 +162,10 @@ LocomotionConfig WBC::makeLocomotionConfig() const {
   l.body_height_offset = p.mpc.body_height_offset;
   l.output_dt = p.mpc.output_dt;
   l.output_horizon = p.mpc.output_horizon;
+  l.residual_limits.foothold = p.rl.limits.foothold;
+  l.residual_limits.body_height = p.rl.limits.body_height;
+  l.residual_limits.orientation = p.rl.limits.orientation;
+  l.residual_limits.step_height = p.rl.limits.step_height;
   return l;
 }
 
@@ -180,8 +184,15 @@ bool WBC::buildCore(const std::string &urdf) {
       planner_ = std::make_unique<LocomotionPlanner>(core->robot(),
                                                      makeLocomotionConfig());
       snapshot_.feet.assign(r.nf(), Eigen::Vector3d::Zero());
+      snapshot_q_.setZero(r.nq());
+      snapshot_v_.setZero(r.nv());
     }
     core_ = core;
+    if (!buildResidualPolicy()) {
+      core_.reset();
+      planner_.reset();
+      return false;
+    }
     core_ready_ = true;
     RCLCPP_INFO(get_node()->get_logger(),
                 "WBC ready: %d joints, %d feet, mass %.2f kg, nominal height "
@@ -194,6 +205,92 @@ bool WBC::buildCore(const std::string &urdf) {
                  "Cannot build the controller for this robot: %s", e.what());
     return false;
   }
+}
+
+bool WBC::buildResidualPolicy() {
+  rl_io_.reset();
+  rl_policy_.reset();
+  const auto &p = params_.rl;
+  if (!p.enabled) return true;
+  auto logger = get_node()->get_logger();
+  if (!planner_) {
+    RCLCPP_ERROR(logger, "rl.enabled needs the built-in MPC (mpc.enabled)");
+    return false;
+  }
+  if (p.observation_version != kObservationVersion) {
+    RCLCPP_ERROR(logger, "rl.observation_version is %ld but this controller "
+                         "builds observation version %d: retrain or use a "
+                         "matching controller",
+                 static_cast<long>(p.observation_version), kObservationVersion);
+    return false;
+  }
+  ResidualPolicyConfig cfg;
+  cfg.lin_vel_scale = p.observation.lin_vel_scale;
+  cfg.ang_vel_scale = p.observation.ang_vel_scale;
+  cfg.joint_vel_scale = p.observation.joint_vel_scale;
+  cfg.residual_scale = p.residual_scale;
+  auto io = std::make_unique<ResidualPolicyIO>(*planner_, cfg);
+  auto policy = std::make_unique<OnnxPolicy>();
+  try {
+    policy->load(p.policy_path, io->observationSize(), io->actionSize());
+  } catch (const std::exception &e) {
+    RCLCPP_ERROR(logger, "Cannot load the residual policy '%s': %s",
+                 p.policy_path.c_str(), e.what());
+    return false;
+  }
+  const auto &r = core_->robot();
+  rl_q_.setZero(r.nq());
+  rl_v_.setZero(r.nv());
+  rl_joint_pos_.setZero(r.nj());
+  rl_joint_vel_.setZero(r.nj());
+  rl_obs_.assign(io->observationSize(), 0.0f);
+  rl_act_.assign(io->actionSize(), 0.0f);
+  RCLCPP_INFO(logger, "Residual RL policy loaded from %s (%d observations, "
+                      "%d actions), residual_scale %.2f",
+              p.policy_path.c_str(), io->observationSize(), io->actionSize(),
+              p.residual_scale);
+  rl_io_ = std::move(io);
+  rl_policy_ = std::move(policy);
+  return true;
+}
+
+PlannerResidual WBC::residualPolicyStep(const PlannerInput &input,
+                                        const VelocityCommand &cmd) {
+  // Same observation as in training (ResidualPolicyIO, from the snapshot)
+  const auto &r = core_->robot();
+  PolicyInput in;
+  in.time = input.time;
+  in.base_rot = input.base_rot;
+  in.base_lin_vel = rl_v_.head<3>();
+  in.base_ang_vel = rl_v_.segment<3>(3);
+  r.jointsFromQ(rl_q_, rl_joint_pos_);
+  r.jointsFromV(rl_v_, rl_joint_vel_);
+  in.joint_pos = rl_joint_pos_;
+  in.joint_vel = rl_joint_vel_;
+  in.command = cmd;
+
+  // residual_scale can be changed at run time (ros2 param set)
+  rl_io_->setResidualScale(
+      std::clamp(param_listener_->get_params().rl.residual_scale, 0.0, 1.0));
+  rl_io_->observe(in, rl_obs_.data());
+  if (!rl_policy_->run(rl_obs_.data(), rl_act_.data())) {
+    // fall back to the plain MPC for this tick
+    std::fill(rl_act_.begin(), rl_act_.end(), 0.0f);
+    if (++rl_failures_ % 50 == 1) {
+      RCLCPP_WARN(get_node()->get_logger(),
+                  "Residual policy inference failed (%d times); using the "
+                  "plain MPC",
+                  rl_failures_);
+    }
+  }
+  const PlannerResidual residual = rl_io_->toResidual(rl_act_.data());
+  if (rl_pub_ && rl_pub_->get_subscription_count() > 0) {
+    std_msgs::msg::Float32MultiArray msg;
+    msg.data.assign(rl_io_->lastAction().data(),
+                    rl_io_->lastAction().data() + rl_io_->actionSize());
+    rl_pub_->publish(msg);
+  }
+  return residual;
 }
 
 controller_interface::CallbackReturn
@@ -274,6 +371,21 @@ WBC::on_configure(const rclcpp_lifecycle::State &) {
       "/robot_state", rclcpp::QoS(1));
   target_pub_ = get_node()->create_publisher<wbc_control_msgs::msg::RobotState>(
       "/target_state", rclcpp::QoS(1));
+  if (p.rl.enabled) {
+    if (!p.mpc.enabled) {
+      RCLCPP_ERROR(logger, "rl.enabled needs the built-in MPC (mpc.enabled)");
+      return controller_interface::CallbackReturn::ERROR;
+    }
+    if (!OnnxPolicy::available()) {
+      RCLCPP_ERROR(logger, "rl.enabled, but this build has no ONNX Runtime");
+      return controller_interface::CallbackReturn::ERROR;
+    }
+    // Clipped policy action (in [-1, 1]) of every planner tick
+    rl_pub_ = get_node()->create_publisher<std_msgs::msg::Float32MultiArray>(
+        "~/rl_action", rclcpp::QoS(1));
+  } else {
+    rl_pub_.reset();
+  }
   return controller_interface::CallbackReturn::SUCCESS;
 }
 
@@ -391,6 +503,10 @@ WBC::on_activate(const rclcpp_lifecycle::State &) {
     }
     storeSnapshot(now);
     planner_->reset(snapshot_);
+    if (rl_io_) {
+      rl_io_->reset();
+      rl_failures_ = 0;
+    }
     startPlanner();
   }
   RCLCPP_INFO(logger, "WBC active, standing at the current pose");
@@ -420,6 +536,8 @@ void WBC::storeSnapshot(double time) {
   for (size_t f = 0; f < snapshot_.feet.size(); ++f) {
     snapshot_.feet[f] = state_.feet[f].pos;
   }
+  snapshot_q_ = state_.q;  // same size: no allocation
+  snapshot_v_ = state_.v;
   snapshot_fresh_ = true;
 }
 
@@ -452,6 +570,10 @@ void WBC::plannerLoop() {
       std::lock_guard<std::mutex> lock(snapshot_mutex_);
       if (!snapshot_fresh_) continue;
       input = snapshot_;
+      if (rl_io_) {
+        rl_q_ = snapshot_q_;
+        rl_v_ = snapshot_v_;
+      }
       snapshot_fresh_ = false;
     }
     VelocityCommand cmd;
@@ -463,7 +585,9 @@ void WBC::plannerLoop() {
       }
     }
     try {
-      auto traj = planner_->update(input, cmd);
+      const PlannerResidual residual =
+          rl_io_ ? residualPolicyStep(input, cmd) : PlannerResidual{};
+      auto traj = planner_->update(input, cmd, residual);
       if (traj) {
         core_->setTrajectory(std::move(traj));
         failures = 0;

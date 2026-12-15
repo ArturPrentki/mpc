@@ -71,6 +71,12 @@ bool GaitScheduler::contact(int f, double t) const {
   return !swingInterval(f, t, lo, td);
 }
 
+double GaitScheduler::footPhase(int f, double t) const {
+  if (!started_ || t < t0_) return 0.0;
+  const double x = (t - t0_) / config_.cycle_time - config_.phase_offsets[f];
+  return x - std::floor(x);
+}
+
 bool GaitScheduler::walking(double t) const {
   if (!started_) return false;
   if (stop_ == kInf) return true;

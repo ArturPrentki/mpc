@@ -28,6 +28,10 @@ Eigen::Matrix3d rotRpy(const Eigen::Vector3d &rpy) {
 double approach(double value, double target, double max_step) {
   return value + std::clamp(target - value, -max_step, max_step);
 }
+
+double clampFinite(double x, double limit) {
+  return std::isfinite(x) ? std::clamp(x, -limit, limit) : 0.0;
+}
 }  // namespace
 
 LocomotionPlanner::LocomotionPlanner(const RobotModel &robot,
@@ -40,6 +44,8 @@ LocomotionPlanner::LocomotionPlanner(const RobotModel &robot,
         "gait phase_offsets must have one entry per foot");
   }
   stance_pos_.assign(nf_, Eigen::Vector3d::Zero());
+  residual_.foothold.assign(nf_, Eigen::Vector2d::Zero());
+  step_height_ = config_.step_height;
   swing_start_.assign(nf_, Eigen::Vector3d::Zero());
   swing_liftoff_.assign(nf_, GaitScheduler::kNever);
 }
@@ -57,6 +63,27 @@ void LocomotionPlanner::reset(const PlannerInput &in) {
   }
   ground_z_ = z / nf_;
   initialized_ = true;
+}
+
+void LocomotionPlanner::setResidual(const PlannerResidual &in) {
+  const auto &lim = config_.residual_limits;
+  residual_.foothold.assign(nf_, Eigen::Vector2d::Zero());
+  if (static_cast<int>(in.foothold.size()) == nf_) {
+    for (int f = 0; f < nf_; ++f) {
+      residual_.foothold[f] = {clampFinite(in.foothold[f].x(), lim.foothold),
+                               clampFinite(in.foothold[f].y(), lim.foothold)};
+    }
+  } else if (!in.foothold.empty()) {
+    throw std::invalid_argument(
+        "PlannerResidual::foothold must be empty or have one entry per foot");
+  }
+  residual_.body_height = clampFinite(in.body_height, lim.body_height);
+  residual_.roll = clampFinite(in.roll, lim.orientation);
+  residual_.pitch = clampFinite(in.pitch, lim.orientation);
+  residual_.step_height = clampFinite(in.step_height, lim.step_height);
+  step_height_ = std::max(config_.min_step_height,
+                          config_.step_height + residual_.step_height);
+  if (residual_.step_height == 0.0) step_height_ = config_.step_height;
 }
 
 void LocomotionPlanner::updateCommand(double t, const VelocityCommand &req,
@@ -132,7 +159,8 @@ LocomotionPlanner::Reference LocomotionPlanner::reference(double tau) const {
   Reference r;
   r.base = Eigen::Vector3d(base0_.x() + dxy.x(), base0_.y() + dxy.y(),
                            ground_z_ + robot_.nominalHeight() +
-                               config_.body_height_offset);
+                               config_.body_height_offset +
+                               residual_.body_height);
   r.yaw = yaw;
   r.v = rotZ(yaw) * Eigen::Vector3d(cmd_.vx, cmd_.vy, 0.0);
   return r;
@@ -157,6 +185,9 @@ Eigen::Vector3d LocomotionPlanner::foothold(int f, double td) const {
   if (n > config_.max_foothold_offset) {
     offset *= config_.max_foothold_offset / n;
   }
+  // learned correction (not part of the clamp above: it has its own limit)
+  const Eigen::Vector2d &d = residual_.foothold[f];
+  offset += rotZ(ref.yaw) * Eigen::Vector3d(d.x(), d.y(), 0.0);
   Eigen::Vector3d p = nominal + offset;
   p.z() = ground_z_;
   return p;
@@ -172,7 +203,7 @@ SwingSample LocomotionPlanner::footAt(int f, double t) const {
         lo == swing_liftoff_[f] ? swing_start_[f]
         : lo <= t_              ? stance_pos_[f]
                                 : footAt(f, lo - 1e-6).pos;
-    return swingTrajectory(p0, foothold(f, td), config_.step_height,
+    return swingTrajectory(p0, foothold(f, td), step_height_,
                            gait_.swingDuration(), t - lo);
   }
   SwingSample s;
@@ -189,8 +220,10 @@ SwingSample LocomotionPlanner::footAt(int f, double t) const {
 }
 
 std::shared_ptr<Trajectory> LocomotionPlanner::update(
-    const PlannerInput &in, const VelocityCommand &request) {
+    const PlannerInput &in, const VelocityCommand &request,
+    const PlannerResidual &residual) {
   if (!initialized_) reset(in);
+  setResidual(residual);
   t_ = in.time;
   v_meas_ = in.base_vel_world.head<3>();
   v_meas_.z() = 0.0;
@@ -257,7 +290,7 @@ std::shared_ptr<Trajectory> LocomotionPlanner::update(
     const Reference ref_next = reference((k + 1) * dt);
     const Eigen::Matrix3d Rz_next = rotZ(ref_next.yaw);
     Vector12d xr;
-    xr << 0.0, 0.0, ref_next.yaw, ref_next.base + Rz_next * c_off, 0.0, 0.0,
+    xr << residual_.roll, residual_.pitch, ref_next.yaw, ref_next.base + Rz_next * c_off, 0.0, 0.0,
         cmd_.wz, ref_next.v + Eigen::Vector3d(0, 0, cmd_.wz).cross(Rz_next * c_off);
     prob.x_ref[k] = xr;
     prob.yaw[k] = ref_k.yaw;

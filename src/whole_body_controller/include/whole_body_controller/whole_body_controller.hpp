@@ -7,6 +7,8 @@
 // gardo_description/config/gardo_controllers.yaml for complete examples.
 
 #include "whole_body_controller/mpc/locomotion_planner.hpp"
+#include "whole_body_controller/rl/onnx_policy.hpp"
+#include "whole_body_controller/rl/residual_policy.hpp"
 #include "whole_body_controller/wbc_core.hpp"
 #include "whole_body_controller/wbc_parameters.hpp"
 
@@ -15,6 +17,7 @@
 #include <hardware_interface/loaned_state_interface.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/twist.hpp>
+#include <std_msgs/msg/float32_multi_array.hpp>
 #include <std_msgs/msg/string.hpp>
 
 #include "wbc_control_msgs/msg/foot_contact_flags.hpp"
@@ -66,6 +69,9 @@ private:
   void plannerLoop();
   void storeSnapshot(double time);
   bool buildCore(const std::string &urdf);
+  bool buildResidualPolicy();
+  PlannerResidual residualPolicyStep(const PlannerInput &input,
+                                     const VelocityCommand &cmd);
   void onTrajectory(const wbc_control_msgs::msg::MpcTrajectory &msg);
   bool readState();
   void writeCommand(const JointCommand &cmd);
@@ -94,7 +100,16 @@ private:
   std::atomic<bool> planner_running_{false};
   std::mutex snapshot_mutex_;
   PlannerInput snapshot_;
+  Eigen::VectorXd snapshot_q_, snapshot_v_;  // for the residual policy
   bool snapshot_fresh_ = false;
+
+  // Residual RL policy (rl.enabled), used in planner_thread_ only
+  std::unique_ptr<ResidualPolicyIO> rl_io_;
+  std::unique_ptr<OnnxPolicy> rl_policy_;
+  Eigen::VectorXd rl_q_, rl_v_, rl_joint_pos_, rl_joint_vel_;
+  std::vector<float> rl_obs_, rl_act_;
+  int rl_failures_ = 0;
+  rclcpp::Publisher<std_msgs::msg::Float32MultiArray>::SharedPtr rl_pub_;
   std::mutex command_mutex_;
   VelocityCommand command_;
   std::chrono::steady_clock::time_point command_stamp_;

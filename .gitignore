@@ -9,3 +9,8 @@ src/quadruped_estimators/lib/
 
 __pycache__/
 *.pyc
+
+# RL training outputs
+logs/
+outputs/
+*.egg-info/

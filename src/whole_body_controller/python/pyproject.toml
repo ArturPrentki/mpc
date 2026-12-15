@@ -1,0 +1,15 @@
+[build-system]
+requires = ["scikit-build-core>=0.8", "pybind11>=2.11", "pin>=3.0", "cmeel-eigen", "cmeel-urdfdom-headers"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "wbc_py"
+version = "0.1.0"
+description = "Python bindings of the quadruped whole-body controller and MPC (wbc_core), batched for RL"
+requires-python = ">=3.9"
+dependencies = ["numpy", "pyyaml", "pin>=3.0"]
+
+[tool.scikit-build]
+wheel.packages = ["wbc_py"]
+cmake.build-type = "Release"
+build-dir = "build/{wheel_tag}"

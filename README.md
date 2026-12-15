@@ -87,3 +87,13 @@ ros2 run quadruped_teleop teleop
 Ctrl-C in the teleop switches back to `stand_up`. To stop the motors
 completely, deactivate the controllers or stop the launch; the
 `whole_body_controller` damps the joints when deactivated.
+
+## Residual RL (learned corrections on top of the MPC)
+
+A policy trained in Isaac Lab with the robot's own MPC + WBC in the loop
+corrects footholds, body height, roll/pitch and step height. Training, export,
+checks and the hardware roll-out are in [`docs/rl_residual.md`](docs/rl_residual.md):
+
+```bash
+ros2 launch go2_description launch.mujoco.py rl_policy:=<policy.onnx>
+```
