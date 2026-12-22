@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from go2_residual.sim_urdf import simulation_urdf  # noqa: E402
 from go2_residual.stack import NoiseCfg, WbcStack  # noqa: E402
 
 import wbc_py  # noqa: E402
@@ -132,3 +133,29 @@ def test_isaac_sizes_match_the_controller():
         assert int(re.search(r"observation_space = (\d+)", body)[1]) == s.observation_size
         assert int(re.search(r"action_space = (\d+)", body)[1]) == s.action_size
         assert int(re.search(r"state_space = (\d+) \+ 11", body)[1]) == s.observation_size
+
+
+def test_simulation_urdf_is_the_same_robot():
+    path = simulation_urdf(URDF)
+    links = re.findall(r'<link name="([^"]+)"', open(path).read())
+    legs = [f"{leg}_{part}" for leg in ("FL", "FR", "RL", "RR")
+            for part in ("hip", "thigh", "calf", "foot")]
+    assert sorted(links) == sorted(["base"] + legs)
+    assert "mesh" not in open(path).read()
+
+    # Same mass and, through the WBC's torques in a random moving state, the
+    # same mass matrix, gravity and Coriolis terms
+    cfg = wbc_py.load_config(YAMLS)
+    rng = np.random.default_rng(1)
+    out = []
+    a = wbc_py.make_batched(URDF, cfg, 8)
+    b = wbc_py.make_batched(path, cfg, 8)
+    assert b.total_mass == pytest.approx(a.total_mass, abs=1e-6)
+    q = np.tile(a.stand_configuration(), (8, 1))
+    q[:, 7:] += rng.uniform(-0.2, 0.2, (8, 12))
+    v = rng.uniform(-0.5, 0.5, (8, a.nv))
+    for batch in (a, b):
+        batch.reset(np.arange(8), q, v)
+        out.append(batch.control(np.zeros(8), q, v, np.zeros((8, 12)))[0])
+    np.testing.assert_allclose(out[0], out[1], atol=0.02)
+    assert np.abs(out[0]).max() > 1.0

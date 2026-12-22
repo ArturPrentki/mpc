@@ -16,4 +16,6 @@ def run(name: str):
     if not os.path.isfile(script):
         sys.exit(f"{script} not found: set ISAACLAB_PATH to the Isaac Lab checkout")
     sys.argv = [script] + sys.argv[1:]
+    # run_path() does not do this; the scripts import cli_args.py next to them
+    sys.path.insert(0, os.path.dirname(script))
     runpy.run_path(script, run_name="__main__")
