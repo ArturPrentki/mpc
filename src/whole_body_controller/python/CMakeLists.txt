@@ -63,7 +63,11 @@ if(NOT osqp_FOUND)
       GIT_SHALLOW TRUE
       GIT_SUBMODULES_RECURSE TRUE
       SOURCE_DIR "${OSQP_SRC}")
+    # Same generator, build tool and compilers as this build: scikit-build-core
+    # may use a ninja that is not on PATH (pip's, inside Isaac Sim's Python)
     execute_process(COMMAND ${CMAKE_COMMAND} -S "${OSQP_SRC}" -B "${OSQP_SRC}/build"
+      -G "${CMAKE_GENERATOR}" -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+      -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
       -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON
       -DCMAKE_INSTALL_PREFIX=${OSQP_INSTALL} -DCMAKE_POLICY_VERSION_MINIMUM=3.5
       RESULT_VARIABLE r1)
