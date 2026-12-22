@@ -1,4 +1,7 @@
-"""Isaac Lab environment: residual policy on top of the Go2's MPC + WBC.
+"""Isaac Lab environment: a policy around the Go2's own controller stack.
+
+Residual tasks: corrections to the MPC. Wbc tasks (rl.mode "wbc"): the same
+loop without the MPC, plan() then turns the action into the WBC's reference.
 
 Per environment step (50 Hz, = mpc.rate):
     actions -> WbcStack.plan()          residual -> SRBD MPC (C++, CPU)

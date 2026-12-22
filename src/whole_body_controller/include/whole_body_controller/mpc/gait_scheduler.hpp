@@ -27,6 +27,11 @@ public:
   void start(double t);  // no effect if already walking
   void stop(double t);   // no effect if not walking or already stopping
 
+  // Steps `rate` times as fast as configured from t on (cycle, swing and
+  // stance durations are divided by it). Every foot keeps its current phase.
+  void setRate(double t, double rate);
+  double rate() const { return rate_; }
+
   // True between start() and the end of the last swing after stop().
   bool walking(double t) const;
   bool stopping() const { return stop_ < kInf; }
@@ -43,13 +48,15 @@ public:
   double footPhase(int foot, double t) const;
 
   double swingDuration() const { return swing_; }
-  double stanceDuration() const { return config_.cycle_time - swing_; }
+  double stanceDuration() const { return cycle_ - swing_; }
   int numFeet() const { return static_cast<int>(config_.phase_offsets.size()); }
 
 private:
   static constexpr double kInf = std::numeric_limits<double>::infinity();
   GaitConfig config_;
-  double swing_;
+  double cycle_;  // [s] at the current rate
+  double swing_;  // [s] at the current rate
+  double rate_ = 1.0;
   bool started_ = false;
   double t0_ = 0.0;
   double stop_ = kInf;

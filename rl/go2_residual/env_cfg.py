@@ -221,34 +221,78 @@ class Go2ResidualEnvCfg(DirectRLEnvCfg):
         self.sim.render_interval = self.decimation
 
 
+def _use_rough_terrain(cfg):
+    """Go2-sized obstacles: low steps, mild slopes and bumps."""
+    from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG
+
+    gen = ROUGH_TERRAINS_CFG.copy()
+    gen.curriculum = False
+    gen.num_rows, gen.num_cols = 8, 16
+    gen.sub_terrains["pyramid_stairs"].step_height_range = (0.02, 0.08)
+    gen.sub_terrains["pyramid_stairs_inv"].step_height_range = (0.02, 0.08)
+    gen.sub_terrains["boxes"].grid_height_range = (0.01, 0.05)
+    gen.sub_terrains["random_rough"].noise_range = (0.01, 0.04)
+    cfg.terrain = TerrainImporterCfg(
+        prim_path="/World/ground",
+        terrain_type="generator",
+        terrain_generator=gen,
+        max_init_terrain_level=None,
+        collision_group=-1,
+        physics_material=cfg.terrain.physics_material,
+    )
+
+
 @configclass
 class Go2ResidualRoughEnvCfg(Go2ResidualEnvCfg):
     """Blind locomotion on mild rough terrain (the MPC assumes flat ground)."""
 
     def __post_init__(self):
         super().__post_init__()
-        from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG
-
-        gen = ROUGH_TERRAINS_CFG.copy()
-        gen.curriculum = False
-        gen.num_rows, gen.num_cols = 8, 16
-        # Go2-sized obstacles: low steps, mild slopes and bumps
-        gen.sub_terrains["pyramid_stairs"].step_height_range = (0.02, 0.08)
-        gen.sub_terrains["pyramid_stairs_inv"].step_height_range = (0.02, 0.08)
-        gen.sub_terrains["boxes"].grid_height_range = (0.01, 0.05)
-        gen.sub_terrains["random_rough"].noise_range = (0.01, 0.04)
-        self.terrain = TerrainImporterCfg(
-            prim_path="/World/ground",
-            terrain_type="generator",
-            terrain_generator=gen,
-            max_init_terrain_level=None,
-            collision_group=-1,
-            physics_material=self.terrain.physics_material,
-        )
+        _use_rough_terrain(self)
 
 
 @configclass
 class Go2ResidualPlayEnvCfg(Go2ResidualEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 32
+        self.events.push_robot = None
+
+
+# --------------------------------------------------------------- RL + WBC ---
+@configclass
+class Go2WbcEnvCfg(Go2ResidualEnvCfg):
+    """RL + WBC without the MPC (docs/rl_wbc.md).
+
+    Same environment; rl.mode "wbc" in the YAML switches the C++ planner to
+    the policy's base acceleration, footholds and step timing.
+    """
+
+    controller_yamls: list = [
+        os.path.join(GO2_DESCRIPTION, "config", "go2_controllers.yaml"),
+        os.path.join(GO2_DESCRIPTION, "config", "go2_controllers_rl_wbc.yaml"),
+    ]
+    observation_space = 76
+    action_space = 23
+    state_space = 76 + 11
+
+    # The policy has to balance the robot itself: actions are not corrections
+    # to stay away from, only their size and jumps cost a little.
+    rew_action: float = -0.01
+    rew_action_rate: float = -0.01
+
+
+@configclass
+class Go2WbcRoughEnvCfg(Go2WbcEnvCfg):
+    """Blind RL + WBC on mild rough terrain."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        _use_rough_terrain(self)
+
+
+@configclass
+class Go2WbcPlayEnvCfg(Go2WbcEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         self.scene.num_envs = 32

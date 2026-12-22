@@ -75,6 +75,8 @@ private:
   double last_update_ = 0.0;
   std::vector<double> stall_timer_;       // per foot
   std::vector<double> stance_hold_until_; // per foot
+  std::vector<double> early_timer_;       // per foot, early touchdown
+  std::vector<bool> early_stance_;        // per foot, early touchdown
 };
 
 }  // namespace wbc

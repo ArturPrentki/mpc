@@ -144,6 +144,12 @@ whole_body_controller:
     stall_velocity_ratio: {type: double, default_value: 0.3}
     stall_time: {type: double, default_value: 0.02}
     min_stance_time: {type: double, default_value: 0.05}
+    early_touchdown:
+      type: bool
+      default_value: false
+      description: "A foot that hits the ground while its planned swing is
+        descending becomes a stance foot at once (uneven ground, RL + WBC).
+        Needs contact_detection.enabled"
 
   # ---------------------------------------------------------------- safety ---
   safety:
@@ -295,25 +301,36 @@ whole_body_controller:
       description: "[m/s] while standing, start stepping to catch the robot
         when the body moves faster than this (pushes); 0 disables"
 
-  # ---------------------------------------------- residual RL policy --------
-  # A learned policy (ONNX) corrects the MPC's footholds, body height,
-  # roll/pitch and step height every planner tick (see
-  # docs/rl_residual.md). Needs a build with ONNX Runtime.
+  # ------------------------------------------------------- RL policy --------
+  # A learned policy (ONNX) runs every planner tick. Needs a build with ONNX
+  # Runtime. rl.mode selects what it does:
+  #   residual  corrects the MPC's footholds, body height, roll/pitch and step
+  #             height (docs/rl_residual.md)
+  #   wbc       replaces the MPC: it also commands the base acceleration,
+  #             touchdown heights and stepping frequency (docs/rl_wbc.md)
   rl:
     enabled:
       type: bool
       default_value: false
-      description: "Run the residual policy in the planner thread"
+      description: "Run the policy in the planner thread"
+    mode:
+      type: string
+      default_value: "residual"
+      description: "residual (on top of the MPC) or wbc (instead of the MPC).
+        Must match training; ignored unless rl.enabled"
+      validation:
+        one_of<>: [["residual", "wbc"]]
     policy_path:
       type: string
       default_value: ""
-      description: "ONNX file exported by rl/scripts/export_onnx.py (input
+      description: "ONNX file exported by rl/scripts/play.py (input
         'obs' [1, observation size], output 'actions' [1, action size])"
     residual_scale:
       type: double
       default_value: 1.0
-      description: "Multiplies the policy's residual: 0 = plain MPC, 1 = as
-        trained. Raise gradually on hardware. Can be changed at run time"
+      description: "Multiplies the policy's output: 0 = plain MPC (mode wbc:
+        the built-in trot without the MPC), 1 = as trained. Raise gradually on
+        hardware. Can be changed at run time"
       validation:
         bounds<>: [0.0, 1.0]
     observation_version:
@@ -338,6 +355,25 @@ whole_body_controller:
         type: double
         default_value: 0.04
         description: "[m] max step height correction (must match training)"
+      lin_acc:
+        type: double
+        default_value: 4.0
+        description: "[m/s^2] mode wbc: max base linear acceleration per axis"
+      ang_acc:
+        type: double
+        default_value: 15.0
+        description: "[rad/s^2] mode wbc: max base angular acceleration per axis"
+      touchdown_height:
+        type: double
+        default_value: 0.05
+        description: "[m] mode wbc: max touchdown height above/below the
+          estimated ground"
+      gait_rate:
+        type: double
+        default_value: 0.3
+        description: "mode wbc: max relative change of the stepping frequency"
+        validation:
+          bounds<>: [0.0, 0.9]
     observation:
       lin_vel_scale:
         type: double

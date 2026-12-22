@@ -6,6 +6,7 @@ Run: python -m pytest rl/tests -q
 """
 
 import os
+import re
 import sys
 
 import numpy as np
@@ -19,6 +20,7 @@ import wbc_py  # noqa: E402
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CFG = os.path.join(REPO, "src/go2_description/config")
 YAMLS = [os.path.join(CFG, "go2_controllers.yaml"), os.path.join(CFG, "go2_controllers_rl.yaml")]
+WBC_YAMLS = [YAMLS[0], os.path.join(CFG, "go2_controllers_rl_wbc.yaml")]
 URDF = os.path.join(REPO, "src/go2_description/urdf/go2_description.urdf")
 DT = 0.002
 
@@ -30,14 +32,14 @@ def xyzw_to_wxyz(q):
 class SimEnv:
     """One ContactSim behind a shuffled joint order (like a foreign simulator)."""
 
-    def __init__(self, noise, seed=0):
-        params = wbc_py.load_params(YAMLS)
+    def __init__(self, noise, seed=0, yamls=YAMLS):
+        params = wbc_py.load_params(yamls)
         cfg = wbc_py.build_config(params)
         self.robot_cfg = cfg.core.robot
         names = list(cfg.core.robot.joint_names)
         rng = np.random.default_rng(seed)
         self.sim_names = [names[i] for i in rng.permutation(len(names))]
-        self.stack = WbcStack(URDF, YAMLS, 1, self.sim_names, DT, noise=noise, seed=seed)
+        self.stack = WbcStack(URDF, yamls, 1, self.sim_names, DT, noise=noise, seed=seed)
         self.sim = wbc_py.ContactSim(open(URDF).read(), self.robot_cfg)
         # Pinocchio joint order of the ContactSim state -> sim order
         self.pin_names = self.stack.batch.pinocchio_joint_names
@@ -96,8 +98,9 @@ def test_joint_maps_are_consistent():
 
 
 @pytest.mark.parametrize("noise", [NoiseCfg.none(), NoiseCfg()], ids=["clean", "noisy"])
-def test_walks_through_the_stack(noise):
-    env = SimEnv(noise)
+@pytest.mark.parametrize("yamls", [YAMLS, WBC_YAMLS], ids=["mpc", "wbc"])
+def test_walks_through_the_stack(noise, yamls):
+    env = SimEnv(noise, yamls=yamls)
     qs = run(env, 4.0, [0.3, 0.0, 0.0])
     assert qs[:, 2].min() > 0.2
     vx = (qs[-1, 0] - qs[int(2 / DT), 0]) / 2.0
@@ -110,3 +113,22 @@ def test_delay_and_weak_motors_still_stand():
     qs = run(env, 2.0, [0.0, 0.0, 0.0])
     assert qs[:, 2].min() > 0.2
     assert env.stack.delayed[0]
+
+
+def test_wbc_mode_climbs_a_step():
+    env = SimEnv(NoiseCfg(), yamls=WBC_YAMLS)
+    env.sim.set_step(0.5, 0.04)
+    qs = run(env, 5.0, [0.3, 0.0, 0.0])
+    assert qs[-1, 0] > 1.0
+    assert qs[-1, 2] > 0.04 + 0.27  # on top of the step
+
+
+def test_isaac_sizes_match_the_controller():
+    """env_cfg.py needs Isaac Lab to import, so read its numbers as text."""
+    text = open(os.path.join(REPO, "rl/go2_residual/env_cfg.py")).read()
+    for yamls, cls in ((YAMLS, "class Go2ResidualEnvCfg"), (WBC_YAMLS, "class Go2WbcEnvCfg")):
+        s = SimEnv(NoiseCfg.none(), yamls=yamls).stack
+        body = text[text.index(cls):]
+        assert int(re.search(r"observation_space = (\d+)", body)[1]) == s.observation_size
+        assert int(re.search(r"action_space = (\d+)", body)[1]) == s.action_size
+        assert int(re.search(r"state_space = (\d+) \+ 11", body)[1]) == s.observation_size

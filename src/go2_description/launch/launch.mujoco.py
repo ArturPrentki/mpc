@@ -57,17 +57,26 @@ def launch_setup(context, *args, **kwargs):
     if external_imu:
         param_files.append(os.path.join(config_dir, 'go2_controllers_cv7.yaml'))
 
-    # Residual RL policy on top of the MPC (docs/rl_residual.md)
+    # RL policy on top of the MPC (docs/rl_residual.md) or instead of it
+    # (rl_mode:=wbc, docs/rl_wbc.md)
+    rl_mode = context.launch_configurations['rl_mode'].strip()
+    if rl_mode not in ('residual', 'wbc'):
+        raise RuntimeError(f"rl_mode must be residual or wbc, not '{rl_mode}'")
     rl_policy = context.launch_configurations['rl_policy'].strip()
+    if rl_mode == 'wbc' and not rl_policy:
+        raise RuntimeError("rl_mode:=wbc needs rl_policy:=<policy.onnx>")
     if rl_policy:
         rl_policy = os.path.abspath(os.path.expanduser(rl_policy))
         if not os.path.isfile(rl_policy):
             raise RuntimeError(f"rl_policy not found: {rl_policy}")
         scale_arg = context.launch_configurations['rl_residual_scale'].strip()
-        # Real robot: start with the plain MPC unless a scale is given, then
-        # raise it with `ros2 param set /whole_body_controller rl.residual_scale X`
+        # Real robot: start with the policy off (residual: plain MPC, wbc:
+        # built-in trot without the MPC) unless a scale is given, then raise it
+        # with `ros2 param set /whole_body_controller rl.residual_scale X`
         scale = float(scale_arg) if scale_arg else (0.0 if real_robot else 1.0)
-        param_files.append(os.path.join(config_dir, 'go2_controllers_rl.yaml'))
+        param_files.append(os.path.join(
+            config_dir, 'go2_controllers_rl_wbc.yaml' if rl_mode == 'wbc'
+            else 'go2_controllers_rl.yaml'))
         overlay = tempfile.NamedTemporaryFile(
             'w', prefix='go2_rl_', suffix='.yaml', delete=False)
         overlay.write(
@@ -76,7 +85,7 @@ def launch_setup(context, *args, **kwargs):
             f"      residual_scale: {scale}\n")
         overlay.close()
         param_files.append(overlay.name)
-        print(f"[go2 launch] residual RL policy {rl_policy}, residual_scale={scale}")
+        print(f"[go2 launch] RL policy {rl_policy}, mode={rl_mode}, residual_scale={scale}")
     param_file_args = []
     for f in param_files:
         param_file_args += ["--param-file", f]
@@ -198,11 +207,15 @@ def generate_launch_description():
             'rviz', default_value='true', description='Start RViz'),
         DeclareLaunchArgument(
             'rl_policy', default_value='',
-            description='ONNX residual policy (rl/scripts/play.py exports it). '
+            description='ONNX policy (rl/scripts/play.py exports it). '
                         'Empty: plain MPC'),
         DeclareLaunchArgument(
+            'rl_mode', default_value='residual',
+            description='What rl_policy was trained for. residual: corrects '
+                        'the MPC, wbc: replaces the MPC (RL + WBC)'),
+        DeclareLaunchArgument(
             'rl_residual_scale', default_value='',
-            description='0..1, scales the policy residual. Default: 1 in '
+            description='0..1, scales the policy output. Default: 1 in '
                         'Mujoco, 0 on the real robot (raise at run time)'),
         OpaqueFunction(function=launch_setup),
     ])

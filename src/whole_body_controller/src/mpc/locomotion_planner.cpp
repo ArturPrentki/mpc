@@ -37,14 +37,22 @@ double clampFinite(double x, double limit) {
 LocomotionPlanner::LocomotionPlanner(const RobotModel &robot,
                                      const LocomotionConfig &config)
     : robot_(robot), config_(config), gait_(config.gait),
-      mpc_(robot.totalMass(), robot.bodyInertia(), robot.nf(), config.mpc),
       nf_(robot.nf()) {
+  if (config_.use_mpc) {
+    mpc_ = std::make_unique<SrbdMpc>(robot.totalMass(), robot.bodyInertia(),
+                                     robot.nf(), config.mpc);
+  }
+  const double rate = config_.residual_limits.gait_rate;
+  if (!(rate >= 0.0 && rate < 1.0)) {
+    throw std::invalid_argument("residual_limits.gait_rate must be in [0, 1)");
+  }
   if (gait_.numFeet() != nf_) {
     throw std::invalid_argument(
         "gait phase_offsets must have one entry per foot");
   }
   stance_pos_.assign(nf_, Eigen::Vector3d::Zero());
   residual_.foothold.assign(nf_, Eigen::Vector2d::Zero());
+  residual_.touchdown_height.assign(nf_, 0.0);
   step_height_ = config_.step_height;
   swing_start_.assign(nf_, Eigen::Vector3d::Zero());
   swing_liftoff_.assign(nf_, GaitScheduler::kNever);
@@ -84,6 +92,23 @@ void LocomotionPlanner::setResidual(const PlannerResidual &in) {
   step_height_ = std::max(config_.min_step_height,
                           config_.step_height + residual_.step_height);
   if (residual_.step_height == 0.0) step_height_ = config_.step_height;
+
+  if (config_.use_mpc) return;
+  for (int k = 0; k < 3; ++k) {
+    residual_.lin_acc[k] = clampFinite(in.lin_acc[k], lim.lin_acc);
+    residual_.ang_acc[k] = clampFinite(in.ang_acc[k], lim.ang_acc);
+  }
+  residual_.touchdown_height.assign(nf_, 0.0);
+  if (static_cast<int>(in.touchdown_height.size()) == nf_) {
+    for (int f = 0; f < nf_; ++f) {
+      residual_.touchdown_height[f] =
+          clampFinite(in.touchdown_height[f], lim.touchdown_height);
+    }
+  } else if (!in.touchdown_height.empty()) {
+    throw std::invalid_argument("PlannerResidual::touchdown_height must be "
+                                "empty or have one entry per foot");
+  }
+  residual_.gait_rate = clampFinite(in.gait_rate, lim.gait_rate);
 }
 
 void LocomotionPlanner::updateCommand(double t, const VelocityCommand &req,
@@ -189,7 +214,7 @@ Eigen::Vector3d LocomotionPlanner::foothold(int f, double td) const {
   const Eigen::Vector2d &d = residual_.foothold[f];
   offset += rotZ(ref.yaw) * Eigen::Vector3d(d.x(), d.y(), 0.0);
   Eigen::Vector3d p = nominal + offset;
-  p.z() = ground_z_;
+  p.z() = ground_z_ + residual_.touchdown_height[f];
   return p;
 }
 
@@ -227,14 +252,13 @@ std::shared_ptr<Trajectory> LocomotionPlanner::update(
   t_ = in.time;
   v_meas_ = in.base_vel_world.head<3>();
   v_meas_.z() = 0.0;
+  if (!config_.use_mpc) gait_.setRate(t_, 1.0 + residual_.gait_rate);
   const bool pushed = config_.push_recovery_velocity > 0.0 &&
                       !gait_.walking(t_) &&
                       v_meas_.norm() > config_.push_recovery_velocity;
   updateCommand(t_, request, pushed);
 
-  const Eigen::Matrix3d &R = in.base_rot;
-  const Eigen::Vector3d rpy = rpyOf(R);
-  yaw0_ = rpy.z();
+  yaw0_ = rpyOf(in.base_rot).z();
   base0_ = in.base_pos;
 
   // --- feet bookkeeping -----------------------------------------------------
@@ -270,7 +294,55 @@ std::shared_ptr<Trajectory> LocomotionPlanner::update(
     yaw0_ += std::remainder(yaw - yaw0_, 2.0 * M_PI);  // stay near measured
   }
 
-  // --- MPC problem ------------------------------------------------------------
+  return config_.use_mpc ? solveMpc(in) : directTrajectory();
+}
+
+void LocomotionPlanner::setFootTargets(double t, TargetState &s) const {
+  for (int f = 0; f < nf_; ++f) {
+    const SwingSample fs = footAt(f, t);
+    s.feet[f].pos = fs.pos;
+    s.feet[f].vel = fs.vel;
+    s.feet[f].acc = fs.acc;
+    s.feet[f].contact = gait_.contact(f, t);
+  }
+}
+
+std::shared_ptr<Trajectory> LocomotionPlanner::directTrajectory() const {
+  auto traj = std::make_shared<Trajectory>();
+  traj->stamp = t_;
+  const int n_out =
+      static_cast<int>(std::floor(config_.output_horizon / config_.output_dt));
+  // The policy decides about the body here and now: keep its acceleration in
+  // the frame it was given in.
+  const Eigen::Matrix3d Rz = rotZ(yaw0_);
+  const Eigen::Vector3d a_w = Rz * residual_.lin_acc;
+  const Eigen::Vector3d dw_w = Rz * residual_.ang_acc;
+  for (int j = 0; j <= n_out; ++j) {
+    TrajectoryPoint pt;
+    pt.time_offset = j * config_.output_dt;
+    TargetState &s = pt.state;
+    s.resize(robot_.nq(), robot_.nv(), nf_);
+    const Reference ref = reference(pt.time_offset);
+    const Eigen::Matrix3d Rb =
+        rotRpy({residual_.roll, residual_.pitch, ref.yaw});
+    s.q = robot_.nominalConfiguration(ref.base, 0.0);
+    s.q.segment<4>(3) = Eigen::Quaterniond(Rb).coeffs();
+    s.v.head<3>() = Rb.transpose() * ref.v;
+    s.v.segment<3>(3) = Rb.transpose() * Eigen::Vector3d(0.0, 0.0, cmd_.wz);
+    s.a.head<3>() = Rb.transpose() * a_w;
+    s.a.segment<3>(3) = Rb.transpose() * dw_w;
+    // Contact forces stay zero: the WBC then starts from an equal share of
+    // the weight per stance foot.
+    setFootTargets(t_ + pt.time_offset, s);
+    traj->points.push_back(std::move(pt));
+  }
+  return traj;
+}
+
+std::shared_ptr<Trajectory>
+LocomotionPlanner::solveMpc(const PlannerInput &in) {
+  const Eigen::Matrix3d &R = in.base_rot;
+  const Eigen::Vector3d rpy = rpyOf(R);
   const int N = config_.mpc.horizon;
   const double dt = config_.mpc.dt;
   const Eigen::Vector3d c_off = robot_.comOffset();
@@ -307,15 +379,15 @@ std::shared_ptr<Trajectory> LocomotionPlanner::update(
       prob.r[k][f] = footAt(f, t_k).pos - com_k;
     }
   }
-  if (!mpc_.solve(prob)) return nullptr;
+  if (!mpc_->solve(prob)) return nullptr;
 
   // --- dense output trajectory -------------------------------------------------
   auto traj = std::make_shared<Trajectory>();
   traj->stamp = t_;
   const double horizon = std::min(config_.output_horizon, N * dt);
   const int n_out = static_cast<int>(std::floor(horizon / config_.output_dt));
-  const auto &xs = mpc_.states();
-  const auto &us = mpc_.forces();
+  const auto &xs = mpc_->states();
+  const auto &us = mpc_->forces();
   std::vector<Eigen::Vector3d> r_now(nf_);
   for (int j = 0; j <= n_out; ++j) {
     const double tau = j * config_.output_dt;
@@ -338,19 +410,14 @@ std::shared_ptr<Trajectory> LocomotionPlanner::update(
     s.v.head<3>() = Rb.transpose() * v_base;
     s.v.segment<3>(3) = Rb.transpose() * w;
 
-    const double t_abs = t_ + tau;
+    setFootTargets(t_ + tau, s);
     for (int f = 0; f < nf_; ++f) {
-      const SwingSample fs = footAt(f, t_abs);
       auto &foot = s.feet[f];
-      foot.pos = fs.pos;
-      foot.vel = fs.vel;
-      foot.acc = fs.acc;
-      foot.contact = gait_.contact(f, t_abs);
       foot.force = foot.contact ? Eigen::Vector3d(u.segment<3>(3 * f))
                                 : Eigen::Vector3d::Zero();
-      r_now[f] = fs.pos - x.segment<3>(3);
+      r_now[f] = foot.pos - x.segment<3>(3);
     }
-    const Vector12d dx = mpc_.derivative(x, u, r_now);
+    const Vector12d dx = mpc_->derivative(x, u, r_now);
     s.a.head<3>() = Rb.transpose() * dx.segment<3>(9);
     s.a.segment<3>(3) = Rb.transpose() * dx.segment<3>(6);
     traj->points.push_back(std::move(pt));

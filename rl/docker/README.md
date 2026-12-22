@@ -47,6 +47,9 @@ Training (headless; about 16 envs per CPU core, check with `nproc`):
 docker compose -f rl/docker/docker-compose.yml run --rm train rl/scripts/train.py --task Isaac-Go2-Residual-v0 --headless --num_envs 128
 ```
 
+For RL + WBC without the MPC, use `Isaac-Go2-Wbc-v0` instead (about 32 envs per
+CPU core), see `docs/rl_wbc.md`.
+
 Play, export to ONNX, then check the policy:
 
 ```bash

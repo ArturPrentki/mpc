@@ -1,0 +1,34 @@
+# RL + WBC (no MPC) settings, loaded on top of go2_controllers.yaml by
+#   ros2 launch go2_description launch.mujoco.py rl_mode:=wbc rl_policy:=<policy.onnx>
+# and by the Isaac Lab tasks Isaac-Go2-Wbc-*. See docs/rl_wbc.md.
+#
+# The policy is only valid with the values it was trained with: change them
+# here, then retrain.
+
+whole_body_controller:
+  ros__parameters:
+    contact_detection:
+      early_touchdown: true
+    # The built-in trot (policy output 0) has no MPC to balance it. Quicker
+    # steps and stronger foothold feedback than go2_controllers.yaml let it
+    # walk and take a push on its own.
+    gait:
+      cycle_time: 0.4
+    foothold:
+      feedback_gain: 0.8
+    rl:
+      mode: "wbc"
+      observation_version: 1
+      limits:
+        foothold: 0.12
+        body_height: 0.06
+        orientation: 0.3
+        step_height: 0.06
+        lin_acc: 4.0
+        ang_acc: 15.0
+        touchdown_height: 0.05
+        gait_rate: 0.3
+      observation:
+        lin_vel_scale: 2.0
+        ang_vel_scale: 0.25
+        joint_vel_scale: 0.05

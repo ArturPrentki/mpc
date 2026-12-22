@@ -114,7 +114,8 @@ def build_config(params: Dict[str, Any], control_rate: Optional[float] = None) -
 
     cd = _wbc.ContactDetectionConfig()
     for k in ("enabled", "touchdown_force", "liftoff_force", "activation_grace_time",
-              "stall_velocity_ratio", "stall_time", "min_stance_time"):
+              "stall_velocity_ratio", "stall_time", "min_stance_time",
+              "early_touchdown"):
         setattr(cd, k, p["contact_detection"][k])
     c.contact = cd
 
@@ -154,11 +155,14 @@ def build_config(params: Dict[str, Any], control_rate: Optional[float] = None) -
     l.output_horizon = p["mpc"]["output_horizon"]
     lim = _wbc.ResidualLimits()
     rl = p["rl"]
-    lim.foothold = rl["limits"]["foothold"]
-    lim.body_height = rl["limits"]["body_height"]
-    lim.orientation = rl["limits"]["orientation"]
-    lim.step_height = rl["limits"]["step_height"]
+    for k in ("foothold", "body_height", "orientation", "step_height", "lin_acc",
+              "ang_acc", "touchdown_height", "gait_rate"):
+        setattr(lim, k, float(rl["limits"][k]))
     l.residual_limits = lim
+    if rl["mode"] not in ("residual", "wbc"):
+        raise ValueError(f"rl.mode must be residual or wbc, not {rl['mode']!r}")
+    # The robot's controller also needs rl.enabled; here the policy always runs.
+    l.use_mpc = rl["mode"] != "wbc"
 
     pc = _wbc.ResidualPolicyConfig()
     pc.lin_vel_scale = rl["observation"]["lin_vel_scale"]
