@@ -21,6 +21,7 @@ import math
 import numpy as np
 import torch
 
+import isaaclab.sim as sim_utils
 from isaaclab.assets import Articulation
 from isaaclab.envs import DirectRLEnv
 from isaaclab.sensors import ContactSensor
@@ -65,10 +66,23 @@ class Go2ResidualEnv(DirectRLEnv):
         self._stand_height, stand_joints = self.stack.standing_pose(c.spawn_clearance)
         self._stand_joints = torch.tensor(stand_joints, device=self.device,
                                           dtype=torch.float32)
-        self._feet, _ = self._contact.find_bodies(c.foot_body_regex)
+        self._feet, foot_names = self._contact.find_bodies(c.foot_body_regex)
         self._fall_bodies, _ = self._contact.find_bodies(c.fall_body_regex)
-        self._feet_robot, _ = self._robot.find_bodies(c.foot_body_regex)
+        # same foot order as the contact sensor
+        self._feet_robot, _ = self._robot.find_bodies(foot_names, preserve_order=True)
         assert len(self._feet) == self.stack.nf, "foot bodies not found"
+
+        # The simulated robot must weigh what the controller thinks it does
+        # (default_mass: before randomization)
+        sim_mass = float(self._robot.data.default_mass[0].sum())
+        wbc_mass = float(self.stack.batch.total_mass)
+        print(f"[INFO] Robot mass: simulator {sim_mass:.2f} kg, controller {wbc_mass:.2f} kg")
+        if abs(sim_mass - wbc_mass) > 0.02 * wbc_mass:
+            text = (f"the simulated robot weighs {sim_mass:.2f} kg but the controller's "
+                    f"model {wbc_mass:.2f} kg")
+            if c.robot_asset == "urdf":
+                raise ValueError(text)
+            print(f"[WARN] {text}")
 
         n, na = self.num_envs, self.stack.action_size
         self._actions = torch.zeros(n, na, device=self.device)
@@ -96,6 +110,8 @@ class Go2ResidualEnv(DirectRLEnv):
         self.scene.clone_environments(copy_from_source=False)
         if self.device == "cpu":
             self.scene.filter_collisions(global_prim_paths=[self.cfg.terrain.prim_path])
+        light = sim_utils.DomeLightCfg(intensity=2000.0, color=(0.75, 0.75, 0.75))
+        light.func("/World/Light", light)
 
     # ---------------------------------------------------------------- helpers
     def _np(self, t: torch.Tensor) -> np.ndarray:

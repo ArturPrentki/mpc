@@ -169,6 +169,10 @@ the policy running and publishing.
   trained on, so retrain after merging.
 - Gardo: the code is robot-independent (sizes come from the URDF/YAML), but
   there is no Gardo task yet. Copy `env_cfg.py` with Gardo's YAML and URDF.
+- Isaac Sim gets a copy of the URDF with the fixed links merged into their
+  parents (`go2_residual/sim_urdf.py`), so it has the same masses as the
+  controller's model. The environment compares the two at start-up and stops
+  if they differ by more than 2%.
 - What is randomized: friction 0.4–1.2, base mass −0.5…+2 kg, pushes every
   5–10 s, estimator noise and biases, joint noise, motor strength ±10%, one
   tick of command delay half the time, torque-sensor noise (contact

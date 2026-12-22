@@ -23,6 +23,8 @@ from isaaclab.sim import PhysxCfg, SimulationCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass
 
+from .sim_urdf import simulation_urdf
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 GO2_DESCRIPTION = os.path.join(REPO, "src", "go2_description")
 
@@ -30,7 +32,9 @@ GO2_DESCRIPTION = os.path.join(REPO, "src", "go2_description")
 def go2_robot_cfg(urdf_path: str) -> ArticulationCfg:
     """Go2 from the same URDF the WBC uses (masses/inertias match its model).
 
-    Fixed joints are kept so that the *_foot links exist for contact sensing.
+    urdf_path is the output of simulation_urdf(): links on fixed joints are
+    already merged into their parents, except the *_foot links, which must
+    survive the import for contact sensing (merge_fixed_joints=False).
     The drives are torque-controlled: zero PhysX gains, the environment
     computes tau = tau_ff + kp (q_des - q) + kd (v_des - v) itself, like the
     Unitree drives do with the WBC's command.
@@ -216,7 +220,7 @@ class Go2ResidualEnvCfg(DirectRLEnvCfg):
                 prim_path="/World/envs/env_.*/Robot",
                 actuators={"legs": self.robot.actuators["legs"]})
         else:
-            self.robot.spawn.asset_path = self.urdf_path
+            self.robot.spawn.asset_path = simulation_urdf(self.urdf_path)
         self.sim.dt = self.sim_dt
         self.sim.render_interval = self.decimation
 
