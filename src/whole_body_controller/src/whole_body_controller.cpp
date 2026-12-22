@@ -127,6 +127,7 @@ CoreConfig WBC::makeCoreConfig() const {
   cd.stall_velocity_ratio = p.contact_detection.stall_velocity_ratio;
   cd.stall_time = p.contact_detection.stall_time;
   cd.min_stance_time = p.contact_detection.min_stance_time;
+  cd.early_touchdown = p.contact_detection.early_touchdown;
 
   c.safety.max_tilt = p.safety.max_tilt;
   c.safety.hold_time = p.safety.hold_time;
@@ -142,6 +143,7 @@ LocomotionConfig WBC::makeLocomotionConfig() const {
   l.gait.duty_factor = p.gait.duty_factor;
   l.gait.phase_offsets = p.gait.phase_offsets;
   l.step_height = p.gait.step_height;
+  l.use_mpc = !(p.rl.enabled && p.rl.mode == "wbc");
   l.mpc.horizon = static_cast<int>(p.mpc.horizon);
   l.mpc.dt = p.mpc.dt;
   l.mpc.mu = p.mpc.mu;
@@ -166,6 +168,10 @@ LocomotionConfig WBC::makeLocomotionConfig() const {
   l.residual_limits.body_height = p.rl.limits.body_height;
   l.residual_limits.orientation = p.rl.limits.orientation;
   l.residual_limits.step_height = p.rl.limits.step_height;
+  l.residual_limits.lin_acc = p.rl.limits.lin_acc;
+  l.residual_limits.ang_acc = p.rl.limits.ang_acc;
+  l.residual_limits.touchdown_height = p.rl.limits.touchdown_height;
+  l.residual_limits.gait_rate = p.rl.limits.gait_rate;
   return l;
 }
 
@@ -184,6 +190,7 @@ bool WBC::buildCore(const std::string &urdf) {
       planner_ = std::make_unique<LocomotionPlanner>(core->robot(),
                                                      makeLocomotionConfig());
       snapshot_.feet.assign(r.nf(), Eigen::Vector3d::Zero());
+      snapshot_.contacts.assign(r.nf(), true);
       snapshot_q_.setZero(r.nq());
       snapshot_v_.setZero(r.nv());
     }
@@ -214,7 +221,7 @@ bool WBC::buildResidualPolicy() {
   if (!p.enabled) return true;
   auto logger = get_node()->get_logger();
   if (!planner_) {
-    RCLCPP_ERROR(logger, "rl.enabled needs the built-in MPC (mpc.enabled)");
+    RCLCPP_ERROR(logger, "rl.enabled needs the built-in planner (mpc.enabled)");
     return false;
   }
   if (p.observation_version != kObservationVersion) {
@@ -234,7 +241,7 @@ bool WBC::buildResidualPolicy() {
   try {
     policy->load(p.policy_path, io->observationSize(), io->actionSize());
   } catch (const std::exception &e) {
-    RCLCPP_ERROR(logger, "Cannot load the residual policy '%s': %s",
+    RCLCPP_ERROR(logger, "Cannot load the RL policy '%s': %s",
                  p.policy_path.c_str(), e.what());
     return false;
   }
@@ -245,9 +252,9 @@ bool WBC::buildResidualPolicy() {
   rl_joint_vel_.setZero(r.nj());
   rl_obs_.assign(io->observationSize(), 0.0f);
   rl_act_.assign(io->actionSize(), 0.0f);
-  RCLCPP_INFO(logger, "Residual RL policy loaded from %s (%d observations, "
+  RCLCPP_INFO(logger, "RL policy (mode %s) loaded from %s (%d observations, "
                       "%d actions), residual_scale %.2f",
-              p.policy_path.c_str(), io->observationSize(), io->actionSize(),
+              p.mode.c_str(), p.policy_path.c_str(), io->observationSize(), io->actionSize(),
               p.residual_scale);
   rl_io_ = std::move(io);
   rl_policy_ = std::move(policy);
@@ -267,6 +274,7 @@ PlannerResidual WBC::residualPolicyStep(const PlannerInput &input,
   r.jointsFromV(rl_v_, rl_joint_vel_);
   in.joint_pos = rl_joint_pos_;
   in.joint_vel = rl_joint_vel_;
+  in.contacts = input.contacts;
   in.command = cmd;
 
   // residual_scale can be changed at run time (ros2 param set)
@@ -274,12 +282,11 @@ PlannerResidual WBC::residualPolicyStep(const PlannerInput &input,
       std::clamp(param_listener_->get_params().rl.residual_scale, 0.0, 1.0));
   rl_io_->observe(in, rl_obs_.data());
   if (!rl_policy_->run(rl_obs_.data(), rl_act_.data())) {
-    // fall back to the plain MPC for this tick
+    // zero action for this tick: the plain MPC (mode wbc: built-in trot)
     std::fill(rl_act_.begin(), rl_act_.end(), 0.0f);
     if (++rl_failures_ % 50 == 1) {
       RCLCPP_WARN(get_node()->get_logger(),
-                  "Residual policy inference failed (%d times); using the "
-                  "plain MPC",
+                  "Policy inference failed (%d times); using a zero action",
                   rl_failures_);
     }
   }
@@ -373,7 +380,7 @@ WBC::on_configure(const rclcpp_lifecycle::State &) {
       "/target_state", rclcpp::QoS(1));
   if (p.rl.enabled) {
     if (!p.mpc.enabled) {
-      RCLCPP_ERROR(logger, "rl.enabled needs the built-in MPC (mpc.enabled)");
+      RCLCPP_ERROR(logger, "rl.enabled needs the built-in planner (mpc.enabled)");
       return controller_interface::CallbackReturn::ERROR;
     }
     if (!OnnxPolicy::available()) {
@@ -535,6 +542,7 @@ void WBC::storeSnapshot(double time) {
   snapshot_.base_vel_world = state_.base_vel_world;
   for (size_t f = 0; f < snapshot_.feet.size(); ++f) {
     snapshot_.feet[f] = state_.feet[f].pos;
+    snapshot_.contacts[f] = state_.feet[f].contact;
   }
   snapshot_q_ = state_.q;  // same size: no allocation
   snapshot_v_ = state_.v;

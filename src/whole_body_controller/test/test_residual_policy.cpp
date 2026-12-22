@@ -199,3 +199,93 @@ TEST(ResidualPolicyIO, NonFiniteActionGivesZeroResidual) {
   EXPECT_EQ(r.foothold[0].norm(), 0.0);
   EXPECT_EQ(io.lastAction().norm(), 0.0f);
 }
+
+// ===========================================================================
+// Without the MPC (RL + WBC)
+// ===========================================================================
+TEST(WbcPolicy, ExtraTermsAreIgnoredWithTheMpc) {
+  Fixture fx;
+  LocomotionPlanner a(fx.robot, fx.loco), b(fx.robot, fx.loco);
+  PlannerResidual r;
+  r.lin_acc = Eigen::Vector3d(1, 2, 3);
+  r.ang_acc = Eigen::Vector3d(1, 2, 3);
+  r.touchdown_height.assign(4, 0.05);
+  r.gait_rate = 0.3;
+  auto ta = runPlanner(a, fx, PlannerResidual{}, 30);
+  auto tb = runPlanner(b, fx, r, 30);
+  ASSERT_TRUE(ta && tb);
+  EXPECT_EQ(maxDifference(*ta, *tb), 0.0);
+}
+
+TEST(WbcPolicy, TrajectoryFollowsTheAction) {
+  Fixture fx;
+  fx.loco.use_mpc = false;
+  const auto &lim = fx.loco.residual_limits;
+  LocomotionPlanner a(fx.robot, fx.loco), b(fx.robot, fx.loco);
+  PlannerResidual r;
+  r.body_height = 0.02;
+  r.pitch = 0.1;
+  r.lin_acc = Eigen::Vector3d(1.0, -100.0, std::nan(""));
+  r.ang_acc = Eigen::Vector3d(2.0, 0.0, 100.0);
+  r.touchdown_height.assign(4, 0.03);
+  r.gait_rate = 0.0;
+  auto ta = runPlanner(a, fx, PlannerResidual{}, 15);
+  auto tb = runPlanner(b, fx, r, 15);
+  ASSERT_TRUE(ta && tb);
+  const auto &pa = ta->points.front().state, &pb = tb->points.front().state;
+  EXPECT_EQ(pa.a.norm(), 0.0);
+  EXPECT_NEAR(pb.q[2] - pa.q[2], 0.02, 1e-9);
+  const Eigen::Matrix3d R =
+      Eigen::Quaterniond(pb.q[6], pb.q[3], pb.q[4], pb.q[5]).toRotationMatrix();
+  EXPECT_NEAR(std::asin(-R(2, 0)), 0.1, 1e-9);
+  // world acceleration (yaw 0), clamped, NaN -> 0
+  const Eigen::Vector3d acc = R * pb.a.head<3>();
+  EXPECT_NEAR(acc.x(), 1.0, 1e-9);
+  EXPECT_NEAR(acc.y(), -lim.lin_acc, 1e-9);
+  EXPECT_NEAR(acc.z(), 0.0, 1e-9);
+  EXPECT_NEAR((R * pb.a.segment<3>(3)).z(), lim.ang_acc, 1e-9);
+  // planned contact forces are left to the WBC, at every point of the horizon
+  for (const auto &p : tb->points)
+    for (const auto &f : p.state.feet) EXPECT_EQ(f.force.norm(), 0.0);
+  // every foot that is about to land aims at the raised touchdown height
+  int swinging = 0;
+  for (int f = 0; f < 4; ++f) {
+    const auto &fa = ta->points.back().state.feet[f];
+    const auto &fb = tb->points.back().state.feet[f];
+    if (fa.contact) continue;
+    ++swinging;
+    EXPECT_GT(fb.pos.z(), fa.pos.z());
+  }
+  EXPECT_GT(swinging, 0);
+}
+
+TEST(WbcPolicy, LayoutAndScaling) {
+  Fixture fx;
+  fx.loco.use_mpc = false;
+  const auto &lim = fx.loco.residual_limits;
+  LocomotionPlanner p(fx.robot, fx.loco);
+  ResidualPolicyIO io(p, ResidualPolicyConfig{});
+  EXPECT_EQ(io.actionSize(), 23);
+  EXPECT_EQ(io.observationSize(), 12 + 24 + 12 + 1 + 4 + 23);
+
+  PolicyInput in;
+  in.joint_pos = Eigen::VectorXd::Zero(12);
+  in.joint_vel = Eigen::VectorXd::Zero(12);
+  EXPECT_THROW(io.observe(in), std::invalid_argument);  // contacts missing
+  in.contacts = {true, false, true, true};
+  const Eigen::VectorXf obs = io.observe(in);
+  EXPECT_EQ(obs[49], 1.0f);
+  EXPECT_EQ(obs[50], 0.0f);
+  EXPECT_EQ(obs[52], 1.0f);
+
+  Eigen::VectorXf a(23);
+  for (int k = 0; k < 23; ++k) a[k] = 0.01f * (k + 1);
+  const PlannerResidual r = io.toResidual(a);
+  EXPECT_NEAR(r.step_height, 0.12 * lim.step_height, 1e-7);
+  EXPECT_NEAR(r.lin_acc.x(), 0.13 * lim.lin_acc, 1e-6);
+  EXPECT_NEAR(r.ang_acc.z(), 0.18 * lim.ang_acc, 1e-6);
+  EXPECT_NEAR(r.touchdown_height[0], 0.19 * lim.touchdown_height, 1e-7);
+  EXPECT_NEAR(r.touchdown_height[3], 0.22 * lim.touchdown_height, 1e-7);
+  EXPECT_NEAR(r.gait_rate, 0.23 * lim.gait_rate, 1e-7);
+  EXPECT_NEAR(io.observe(in)[53 + 22], 0.23f, 1e-6);
+}

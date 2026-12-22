@@ -13,6 +13,7 @@ import wbc_py
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
 GO2_YAML = os.path.join(ROOT, "src/go2_description/config/go2_controllers.yaml")
+GO2_WBC_YAML = os.path.join(ROOT, "src/go2_description/config/go2_controllers_rl_wbc.yaml")
 GO2_URDF = os.path.join(ROOT, "src/whole_body_controller/test/data/go2.urdf")
 
 DT = 0.002          # 500 Hz control, like the robot
@@ -103,10 +104,45 @@ def test_nan_action_falls_back_to_mpc():
     assert (safety == 0).all() and qs[:, 2].min() > 0.2
 
 
-def test_batch_throughput():
+def make_wbc(num_envs=1):
+    """RL + WBC: the same stack without the MPC."""
+    stack = wbc_py.load_config([GO2_YAML, GO2_WBC_YAML], control_rate=1.0 / DT)
+    return stack, wbc_py.make_batched(GO2_URDF, stack, num_envs)
+
+
+def test_wbc_mode_sizes():
+    stack, batch = make_wbc()
+    assert not stack.locomotion.use_mpc
+    assert batch.action_size == 3 * 4 + 11
+    assert batch.observation_size == 12 + 2 * 12 + 4 * 4 + 1 + batch.action_size
+
+
+@pytest.mark.parametrize("command", [[0.6, 0.0, 0.0], [0.3, 0.0, 0.5]])
+def test_wbc_mode_zero_action_walks(command):
+    stack, batch = make_wbc()
+    qs, safety = run(batch, stack, 4.0, command,
+                     lambda obs: np.zeros((obs.shape[0], batch.action_size)))
+    assert (safety == 0).all() and qs[:, 2].min() > 0.2
+    v = np.linalg.norm(qs[-1, :2] - qs[int(3.5 / DT), :2]) / 0.5
+    assert v == pytest.approx(command[0], abs=0.1)
+
+
+def test_wbc_mode_acceleration_action_drives_the_body():
+    stack, batch = make_wbc()
+    a = np.zeros(batch.action_size)
+    a[12] = 1.0  # forward acceleration, full scale
+    walk = [0.2, 0.0, 0.0]
+    qs, _ = run(batch, stack, 1.5, walk, lambda o: np.tile(a, (o.shape[0], 1)))
+    qs0, _ = run(batch, stack, 1.5, walk,
+                 lambda o: np.zeros((o.shape[0], batch.action_size)))
+    assert qs[-1, 0] - qs0[-1, 0] > 0.05
+
+
+@pytest.mark.parametrize("make_batch", [make, make_wbc], ids=["mpc", "wbc"])
+def test_batch_throughput(make_batch):
     """Reports the CPU cost per env; not a pass/fail criterion."""
     n = 64
-    stack, batch = make(n)
+    stack, batch = make_batch(n)
     q0 = batch.stand_configuration()
     batch.reset(np.arange(n), np.tile(q0, (n, 1)), np.zeros((n, batch.nv)))
     batch.set_commands(np.tile([0.3, 0.0, 0.0], (n, 1)))

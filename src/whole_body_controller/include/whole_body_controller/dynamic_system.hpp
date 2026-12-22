@@ -24,6 +24,13 @@ struct ContactDetectionConfig {
   double stall_time = 0.02;  // [s]
   // A newly declared contact is kept at least this long.
   double min_stance_time = 0.05;  // [s]
+  // A foot that hits the ground while its planned swing is descending (a
+  // step, a bump) becomes a stance foot right away instead of being pushed on
+  // along the swing trajectory. The force estimate alone is not enough (it neglects
+  // the leg's inertia and rises at the swing apex): the foot must also stop
+  // following a descending reference (stall_velocity_ratio) for stall_time.
+  // Off: the planned swing always finishes.
+  bool early_touchdown = false;
 };
 
 class DynamicSystem {

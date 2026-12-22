@@ -6,6 +6,9 @@
 namespace wbc {
 
 namespace {
+// [m/s] reference speed below which a blocked foot can not be told apart
+constexpr double kMinDescentSpeed = 0.1;
+
 std::unique_ptr<RobotModel> buildRobot(const std::string &urdf,
                                        const RobotConfig &config) {
   return std::make_unique<RobotModel>(RobotModel::fromUrdf(urdf, config));
@@ -27,6 +30,8 @@ WbcCore::WbcCore(const std::string &urdf_xml, const CoreConfig &config)
   modes_.assign(robot_->nf(), ContactMode::STANCE);
   stall_timer_.assign(robot_->nf(), 0.0);
   stance_hold_until_.assign(robot_->nf(), 0.0);
+  early_timer_.assign(robot_->nf(), 0.0);
+  early_stance_.assign(robot_->nf(), false);
 }
 
 void WbcCore::anchorStand(const SystemState &s) {
@@ -53,6 +58,8 @@ void WbcCore::activate(double now, SystemState &state) {
   last_update_ = now;
   std::fill(stall_timer_.begin(), stall_timer_.end(), 0.0);
   std::fill(stance_hold_until_.begin(), stance_hold_until_.end(), now);
+  std::fill(early_timer_.begin(), early_timer_.end(), 0.0);
+  std::fill(early_stance_.begin(), early_stance_.end(), false);
   if (state.feet.size() != static_cast<size_t>(robot_->nf())) {
     state.resize(robot_->nq(), robot_->nv(), robot_->nj(), robot_->nf());
   }
@@ -103,7 +110,18 @@ const JointCommand &WbcCore::update(double now, SystemState &state) {
     }
 
     const bool detected = !cc.enabled || foot.contact;
-    const ContactMode mode = !planned  ? ContactMode::SWING
+    if (cc.enabled && cc.early_touchdown) {
+      const double vz_ref = target_.feet[f].vel.z();
+      const bool blocked = !planned && foot.contact &&
+                           vz_ref < -kMinDescentSpeed &&
+                           foot.vel.z() > cc.stall_velocity_ratio * vz_ref;
+      early_timer_[f] = blocked ? early_timer_[f] + dt : 0.0;
+      if (early_timer_[f] >= cc.stall_time) early_stance_[f] = true;
+      // until the planned touchdown, the next swing, or contact is lost
+      if (planned || vz_ref > 0.0 || !foot.contact) early_stance_[f] = false;
+    }
+    const ContactMode mode = early_stance_[f] ? ContactMode::STANCE
+                             : !planned ? ContactMode::SWING
                              : detected ? ContactMode::STANCE
                                         : ContactMode::LATE_TOUCHDOWN;
     if (mode == ContactMode::STANCE && modes_[f] != ContactMode::STANCE) {

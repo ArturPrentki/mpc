@@ -72,7 +72,8 @@ public:
 
   RunStats run(double duration,
                const std::function<VelocityCommand(double)> &command,
-               double measure_from) {
+               double measure_from,
+               const std::function<void()> &on_tick = nullptr) {
     RunStats st;
     const double dt = 1e-3;
     const int mpc_every = 20;
@@ -90,7 +91,8 @@ public:
       if (k % mpc_every == 0) {
         // dynamics are filled by the previous core.update(); refresh for the
         // planner snapshot
-        auto traj = planner.update(plannerInput(t, s), command(t - t0_));
+        auto traj = planner.update(plannerInput(t, s), command(t - t0_),
+                                   residual);
         if (traj) {
           core.setTrajectory(traj);
         } else {
@@ -98,6 +100,7 @@ public:
         }
       }
       const auto &cmd = core.update(t, s);
+      if (on_tick) on_tick();
       if (core.safetyState() == SafetySupervisor::State::DAMPING) {
         st.damped = true;
         break;
@@ -144,6 +147,7 @@ public:
     return st;
   }
 
+  PlannerResidual residual;  // constant, given to every planner update
   WbcCore core;
   ContactSim sim;
   LocomotionPlanner planner;
@@ -248,6 +252,43 @@ TEST(Gait, TrotTimingStartAndStop) {
   EXPECT_TRUE(g.walking(6.0));
   EXPECT_FALSE(g.contact(0, 6.1));
   EXPECT_TRUE(g.contact(1, 6.1));
+}
+
+TEST(Gait, RateChangeKeepsThePhase) {
+  GaitConfig cfg;
+  cfg.phase_offsets = {0.0, 0.5, 0.5, 0.0};
+  GaitScheduler g(cfg), stopped(cfg);
+  g.start(0.0);
+  const double t = 1.37;
+  for (double rate : {1.3, 0.7, 1.0}) {
+    double before[4];
+    bool contact[4];
+    for (int f = 0; f < 4; ++f) {
+      before[f] = g.footPhase(f, t);
+      contact[f] = g.contact(f, t);
+    }
+    g.setRate(t, rate);
+    for (int f = 0; f < 4; ++f) {
+      EXPECT_NEAR(g.footPhase(f, t), before[f], 1e-9);
+      EXPECT_EQ(g.contact(f, t), contact[f]);
+      // the phase then advances at the new rate
+      const double d = g.footPhase(f, t + 0.02) - before[f];
+      EXPECT_NEAR(d - std::floor(d), 0.02 * rate / cfg.cycle_time, 1e-9);
+    }
+    EXPECT_NEAR(g.swingDuration(), 0.25 / rate, 1e-12);
+  }
+  // Changing the rate after a stop neither restarts nor cuts off a swing
+  g.stop(1.60);  // feet 0 and 3 are swinging (liftoff at 1.5)
+  for (double rate : {1.3, 0.7}) {
+    g.setRate(1.62, rate);
+    EXPECT_FALSE(g.contact(0, 1.62));
+    EXPECT_TRUE(g.contact(1, 1.62));
+    for (double s = 2.1; s < 4.0; s += 0.01) EXPECT_TRUE(g.contact(1, s));
+    EXPECT_FALSE(g.walking(2.1));
+  }
+  stopped.setRate(1.0, 1.2);  // not walking yet
+  EXPECT_FALSE(stopped.walking(1.0));
+  EXPECT_THROW(g.setRate(2.0, 0.0), std::invalid_argument);
 }
 
 TEST(Gait, RejectsInvalidConfig) {
@@ -473,6 +514,58 @@ TEST_P(PerRobotLoco, StandingReturnsToFeetHeadingAfterTwist) {
   EXPECT_LT(e.offset, 0.01);
 }
 
+// --- without the MPC (RL + WBC): zero action = the built-in trot ----------
+TEST_P(PerRobotLoco, WithoutMpcStandsAndWalksSlowly) {
+  LocomotionConfig l = locomotionConfig(GetParam());
+  l.use_mpc = false;
+  Harness h(GetParam(), l);
+  auto st = h.run(1.0, [](double) { return constant(0, 0, 0); }, 0.2);
+  ASSERT_FALSE(st.fell || st.damped);
+  EXPECT_EQ(st.liftoffs, 0);
+  st = h.run(4.0, [](double) { return constant(0.3, 0, 0); }, 2.0);
+  ASSERT_FALSE(st.fell || st.damped);
+  EXPECT_NEAR(st.avg_vel_body.x(), 0.3, 0.08);
+  EXPECT_GT(st.liftoffs, 0);
+  EXPECT_LT(st.max_tilt, 0.15);
+}
+
 INSTANTIATE_TEST_SUITE_P(Robots, PerRobotLoco,
                          ::testing::Values(go2Case(), gardoCase()),
                          [](const auto &info) { return info.param.name; });
+
+// ===========================================================================
+// Early touchdown (contact_detection.early_touchdown)
+// ===========================================================================
+TEST(EarlyTouchdown, OnlyActsWhenTheGroundIsHigherThanPlanned) {
+  // Counts how often a foot planned to swing is turned into a stance foot
+  auto run = [](double step, bool early, RunStats &st) {
+    RobotCase c = go2Case();
+    c.config.contact.early_touchdown = early;
+    LocomotionConfig l = locomotionConfig(c);
+    l.use_mpc = false;
+    Harness h(c, l);
+    h.sim.setStep(0.35, step);
+    int count = 0;
+    std::vector<bool> was_early(4, false);
+    st = h.run(4.0, [&](double) { return constant(0.3, 0, 0); }, 2.0,
+               [&] {
+                 for (int f = 0; f < 4; ++f) {
+                   const bool early =
+                       !h.core.target().feet[f].contact &&
+                       h.core.contactModes()[f] == ContactMode::STANCE;
+                   if (early && !was_early[f]) {
+                     ++count;
+                     EXPECT_TRUE(h.sim.pinned(f)) << "not on the ground";
+                   }
+                   was_early[f] = early;
+                 }
+               });
+    return count;
+  };
+  RunStats st;
+  EXPECT_EQ(run(0.0, true, st), 0);
+  EXPECT_FALSE(st.fell || st.damped);
+  EXPECT_EQ(run(0.03, false, st), 0);
+  EXPECT_GT(run(0.03, true, st), 0);
+  EXPECT_FALSE(st.fell || st.damped);
+}

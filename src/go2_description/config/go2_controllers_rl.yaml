@@ -3,7 +3,7 @@
 # (the launch file adds rl.enabled / rl.policy_path / rl.residual_scale).
 #
 # The limits and observation scales MUST be the values the policy was
-# trained with: rl/scripts/export_onnx.py writes them next to the .onnx
+# trained with: rl/scripts/check_policy.py --out writes them next to the .onnx
 # (<policy>.yaml) and the training reads them from this file, so change
 # them here, then retrain. Training also uses controller_manager.update_rate
 # from go2_controllers.yaml as its WBC rate (500 Hz).

@@ -122,6 +122,14 @@ public:
     auto_contacts_ = true;
     ground_ = z;
   }
+  // Raises the ground by `height` from world x on (a single step up).
+  void setStep(double x, double height) {
+    step_x_ = x;
+    step_height_ = height;
+  }
+  double groundAt(const Eigen::Vector3d &p) const {
+    return ground_ + (p.x() >= step_x_ ? step_height_ : 0.0);
+  }
   // Largest |f_tangential| / f_normal seen on a contact carrying at least
   // friction_min_normal_force (friction demand of loaded feet; contacts that
   // are just landing or lifting carry a few newtons and would only slip a
@@ -219,9 +227,9 @@ public:
       for (int f = 0; f < nf; ++f) {
         if (active_[f]) continue;
         const Eigen::Vector3d p = data_.oMf[robot_.footFrameId(f)].translation();
-        if (p.z() <= ground_ && (Jc[f] * v).z() < 0.0) {
+        if (p.z() <= groundAt(p) && (Jc[f] * v).z() < 0.0) {
           active_[f] = true;
-          anchors_[f] = Eigen::Vector3d(p.x(), p.y(), ground_);
+          anchors_[f] = Eigen::Vector3d(p.x(), p.y(), groundAt(p));
           landed = true;
         }
       }
@@ -285,6 +293,8 @@ private:
   Eigen::MatrixXd M_;
   bool auto_contacts_ = false;
   double ground_ = 0.0;
+  double step_x_ = std::numeric_limits<double>::infinity();
+  double step_height_ = 0.0;
 };
 
 inline double orientationError(const Eigen::VectorXd &q, const Eigen::VectorXd &q_ref) {

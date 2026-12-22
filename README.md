@@ -127,3 +127,13 @@ checks and the hardware roll-out are in [`docs/rl_residual.md`](docs/rl_residual
 ```bash
 ros2 launch go2_description launch.mujoco.py rl_policy:=<policy.onnx>
 ```
+
+### RL + WBC (without the MPC)
+
+The policy can also replace the MPC and command the whole-body controller
+directly (base acceleration, footholds, step timing), see
+[`docs/rl_wbc.md`](docs/rl_wbc.md):
+
+```bash
+ros2 launch go2_description launch.mujoco.py rl_mode:=wbc rl_policy:=<policy.onnx>
+```

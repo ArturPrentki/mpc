@@ -12,8 +12,9 @@ ResidualPolicyIO::ResidualPolicyIO(const LocomotionPlanner &planner,
   const RobotModel &robot = planner.robot();
   nj_ = robot.nj();
   nf_ = robot.nf();
-  act_size_ = 2 * nf_ + 4;
-  obs_size_ = 12 + 2 * nj_ + 3 * nf_ + 1 + act_size_;
+  const bool mpc = planner.config().use_mpc;
+  act_size_ = 2 * nf_ + 4 + (mpc ? 0 : 6 + nf_ + 1);
+  obs_size_ = 12 + 2 * nj_ + 3 * nf_ + 1 + (mpc ? 0 : nf_) + act_size_;
   const auto &nom = robot.config().nominal_joint_positions;
   q_nominal_ = Eigen::VectorXd::Zero(nj_);
   if (static_cast<int>(nom.size()) == nj_) {
@@ -27,6 +28,10 @@ void ResidualPolicyIO::reset() { last_action_.setZero(); }
 void ResidualPolicyIO::observe(const PolicyInput &in, float *obs) const {
   if (in.joint_pos.size() != nj_ || in.joint_vel.size() != nj_) {
     throw std::invalid_argument("PolicyInput joint vectors have the wrong size");
+  }
+  const bool mpc = planner_.config().use_mpc;
+  if (!mpc && static_cast<int>(in.contacts.size()) != nf_) {
+    throw std::invalid_argument("PolicyInput::contacts has the wrong size");
   }
   const auto &c = config_;
   const auto &lc = planner_.config();
@@ -50,6 +55,9 @@ void ResidualPolicyIO::observe(const PolicyInput &in, float *obs) const {
   }
   for (int f = 0; f < nf_; ++f) put(gait.contact(f, in.time) ? 1.0 : 0.0);
   put(walking ? 1.0 : 0.0);
+  if (!mpc) {
+    for (int f = 0; f < nf_; ++f) put(in.contacts[f] ? 1.0 : 0.0);
+  }
   for (int k = 0; k < act_size_; ++k) obs[i++] = last_action_[k];
   // Guard against NaN from the estimator reaching the network
   for (int k = 0; k < obs_size_; ++k) {
@@ -83,6 +91,15 @@ PlannerResidual ResidualPolicyIO::toResidual(const float *action) {
   r.roll = a[i++] * lim.orientation;
   r.pitch = a[i++] * lim.orientation;
   r.step_height = a[i++] * lim.step_height;
+  if (!planner_.config().use_mpc) {
+    for (int k = 0; k < 3; ++k) r.lin_acc[k] = a[i++] * lim.lin_acc;
+    for (int k = 0; k < 3; ++k) r.ang_acc[k] = a[i++] * lim.ang_acc;
+    r.touchdown_height.resize(nf_);
+    for (int f = 0; f < nf_; ++f) {
+      r.touchdown_height[f] = a[i++] * lim.touchdown_height;
+    }
+    r.gait_rate = a[i++] * lim.gait_rate;
+  }
   return r;
 }
 

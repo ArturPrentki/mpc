@@ -42,3 +42,24 @@ class Go2ResidualPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 class Go2ResidualRoughPPORunnerCfg(Go2ResidualPPORunnerCfg):
     experiment_name = "go2_residual_rough"
     max_iterations = 4000
+
+
+@configclass
+class Go2WbcPPORunnerCfg(Go2ResidualPPORunnerCfg):
+    """RL + WBC without the MPC: more to learn, so a larger network."""
+
+    experiment_name = "go2_wbc"
+    max_iterations = 3000
+    policy = RslRlPpoActorCriticCfg(
+        # The built-in trot survives random actions of this size
+        init_noise_std=0.5,
+        actor_hidden_dims=[512, 256, 128],
+        critic_hidden_dims=[512, 256, 128],
+        activation="elu",
+    )
+
+
+@configclass
+class Go2WbcRoughPPORunnerCfg(Go2WbcPPORunnerCfg):
+    experiment_name = "go2_wbc_rough"
+    max_iterations = 5000

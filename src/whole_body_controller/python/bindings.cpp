@@ -7,6 +7,7 @@
 // Per environment step of the training loop:
 //   obs = observe()                # policy observation (from the last state)
 //   ok  = plan(actions)            # residual -> MPC -> trajectory  (50 Hz)
+//                                  # (no MPC if loco_config.use_mpc = false)
 // observe() and plan() use the state and time of the last control() (or
 // reset()), like the controller's planner thread uses the last snapshot.
 //   for each physics step:
@@ -323,6 +324,7 @@ private:
     in.joint_pos = e.qj;
     in.joint_vel = e.vj;
     in.command = e.cmd;
+    for (const auto &f : e.s.feet) in.contacts.push_back(f.contact);
     return in;
   }
 
@@ -362,6 +364,7 @@ public:
     c.kd = kd;
     sim_.step(c, dt);
   }
+  void setStep(double x, double height) { sim_.setStep(x, height); }
   void push(const Eigen::Vector3d &dv) { sim_.push(dv, Eigen::Vector3d::Zero()); }
   Eigen::VectorXd q() const { return sim_.q; }
   Eigen::VectorXd v() const { return sim_.v; }
@@ -414,7 +417,8 @@ PYBIND11_MODULE(_wbc, m) {
       RW(ContactDetectionConfig, activation_grace_time)
       RW(ContactDetectionConfig, stall_velocity_ratio)
       RW(ContactDetectionConfig, stall_time)
-      RW(ContactDetectionConfig, min_stance_time);
+      RW(ContactDetectionConfig, min_stance_time)
+      RW(ContactDetectionConfig, early_touchdown);
   py::class_<SafetyConfig>(m, "SafetyConfig")
       .def(py::init<>())
       RW(SafetyConfig, max_tilt) RW(SafetyConfig, hold_time)
@@ -435,11 +439,14 @@ PYBIND11_MODULE(_wbc, m) {
   py::class_<ResidualLimits>(m, "ResidualLimits")
       .def(py::init<>())
       RW(ResidualLimits, foothold) RW(ResidualLimits, body_height)
-      RW(ResidualLimits, orientation) RW(ResidualLimits, step_height);
+      RW(ResidualLimits, orientation) RW(ResidualLimits, step_height)
+      RW(ResidualLimits, lin_acc) RW(ResidualLimits, ang_acc)
+      RW(ResidualLimits, touchdown_height) RW(ResidualLimits, gait_rate);
   py::class_<LocomotionConfig>(m, "LocomotionConfig")
       .def(py::init<>())
       RW(LocomotionConfig, gait) RW(LocomotionConfig, step_height)
-      RW(LocomotionConfig, mpc) RW(LocomotionConfig, foothold_feedback_gain)
+      RW(LocomotionConfig, use_mpc) RW(LocomotionConfig, mpc)
+      RW(LocomotionConfig, foothold_feedback_gain)
       RW(LocomotionConfig, max_foothold_offset) RW(LocomotionConfig, max_vx)
       RW(LocomotionConfig, max_vy) RW(LocomotionConfig, max_wz)
       RW(LocomotionConfig, max_lin_acc) RW(LocomotionConfig, max_yaw_acc)
@@ -545,6 +552,8 @@ PYBIND11_MODULE(_wbc, m) {
       .def("reset", &PySim::reset)
       .def("step", &PySim::step)
       .def("push", &PySim::push)
+      .def("set_step", &PySim::setStep, py::arg("x"), py::arg("height"),
+           "Raises the ground by height [m] from world x on")
       .def_property_readonly("q", &PySim::q)
       .def_property_readonly("v", &PySim::v)
       .def_property_readonly("tau", &PySim::tau)

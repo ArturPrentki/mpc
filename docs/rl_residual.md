@@ -1,5 +1,7 @@
 # Residual RL on top of the MPC + WBC
 
+(For a policy that replaces the MPC instead, see `docs/rl_wbc.md`.)
+
 A learned policy corrects the SRBD MPC's references every planner tick
 (50 Hz). The whole-body controller, the safety supervisor, the estimator and
 the hardware side are unchanged. With the policy off, or its output at zero,

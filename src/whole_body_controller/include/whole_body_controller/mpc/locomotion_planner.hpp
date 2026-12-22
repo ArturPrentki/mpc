@@ -5,6 +5,10 @@
 //   command smoothing -> gait timing -> footholds -> swing trajectories ->
 //   SRBD convex MPC -> dense Trajectory (base, feet, contact forces)
 //
+// With LocomotionConfig::use_mpc = false the MPC is left out: the trajectory
+// is the reference itself plus a base acceleration from a learned policy, and
+// the WBC finds the contact forces (RL + WBC, docs/rl_wbc.md).
+//
 // Called at the MPC rate (e.g. 50 Hz) from a non-real-time thread. Everything
 // robot-specific comes from RobotModel (URDF) and the config.
 
@@ -37,6 +41,15 @@ struct PlannerResidual {
   double roll = 0.0;         // [rad] body roll reference
   double pitch = 0.0;        // [rad] body pitch reference
   double step_height = 0.0;  // [m] added to the swing apex height
+
+  // Only used without the MPC (LocomotionConfig::use_mpc = false).
+  // Base acceleration feed-forward in the yaw-aligned base frame.
+  Eigen::Vector3d lin_acc = Eigen::Vector3d::Zero();  // [m/s^2]
+  Eigen::Vector3d ang_acc = Eigen::Vector3d::Zero();  // [rad/s^2]
+  // Touchdown height per foot relative to the estimated ground [m]. Empty
+  // means zero for every foot.
+  std::vector<double> touchdown_height;
+  double gait_rate = 0.0;  // relative change of the stepping frequency
 };
 
 struct ResidualLimits {
@@ -44,11 +57,17 @@ struct ResidualLimits {
   double body_height = 0.04;  // [m]
   double orientation = 0.15;  // [rad] roll and pitch
   double step_height = 0.04;  // [m]
+  // Only used without the MPC
+  double lin_acc = 4.0;            // [m/s^2] per axis
+  double ang_acc = 15.0;           // [rad/s^2] per axis
+  double touchdown_height = 0.05;  // [m]
+  double gait_rate = 0.3;          // fraction of the stepping frequency, < 1
 };
 
 struct LocomotionConfig {
   GaitConfig gait;
   double step_height = 0.08;  // [m]
+  bool use_mpc = true;
   SrbdMpcConfig mpc;
 
   // Footholds: nominal stance under the hips + v * T_stance / 2 +
@@ -85,6 +104,7 @@ struct PlannerInput {
   Eigen::Matrix<double, 6, 1> base_vel_world =
       Eigen::Matrix<double, 6, 1>::Zero();  // [lin; ang], world
   std::vector<Eigen::Vector3d> feet;        // measured foot positions, world
+  std::vector<bool> contacts;               // detected contacts (policy only)
 };
 
 class LocomotionPlanner {
@@ -94,7 +114,8 @@ public:
   // Call when the controller activates (robot standing on all feet).
   void reset(const PlannerInput &input);
 
-  // Returns nullptr if the MPC failed (the WBC then keeps/fades the last one).
+  // Returns nullptr if the MPC failed (the WBC then keeps/fades the
+  // last one). Never without the MPC.
   std::shared_ptr<Trajectory> update(const PlannerInput &input,
                                      const VelocityCommand &command,
                                      const PlannerResidual &residual = {});
@@ -106,6 +127,9 @@ public:
   const PlannerResidual &residual() const { return residual_; }
 
 private:
+  std::shared_ptr<Trajectory> solveMpc(const PlannerInput &input);
+  std::shared_ptr<Trajectory> directTrajectory() const;
+  void setFootTargets(double t, TargetState &state) const;
   struct Reference {
     Eigen::Vector3d base;  // base position (world)
     double yaw;
@@ -125,7 +149,7 @@ private:
   const RobotModel &robot_;
   LocomotionConfig config_;
   GaitScheduler gait_;
-  SrbdMpc mpc_;
+  std::unique_ptr<SrbdMpc> mpc_;  // null if !use_mpc
   int nf_;
 
   // Planning context of the current update

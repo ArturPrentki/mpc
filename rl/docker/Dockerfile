@@ -44,7 +44,7 @@ COPY src/whole_body_controller src/whole_body_controller
 COPY src/go2_description/config src/go2_description/config
 COPY src/go2_description/urdf src/go2_description/urdf
 COPY rl rl
-COPY docs/rl_residual.md docs/rl_residual.md
+COPY docs/rl_residual.md docs/rl_wbc.md docs/
 
 RUN rm -rf src/whole_body_controller/python/build && \
     ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install --no-cache-dir -c /tmp/constraints.txt \

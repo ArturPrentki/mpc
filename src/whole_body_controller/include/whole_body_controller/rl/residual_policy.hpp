@@ -1,5 +1,7 @@
 #pragma once
-// Observation and action definition of the residual locomotion policy.
+// Observation and action definition of the learned locomotion policies:
+// residuals on the MPC (docs/rl_residual.md) and, if the planner runs without
+// the MPC (LocomotionConfig::use_mpc = false), RL + WBC (docs/rl_wbc.md).
 //
 // The policy runs at the planner rate. Each planner tick:
 //
@@ -25,6 +27,7 @@
 //   2 nf     sin, cos of 2 pi * foot gait phase (0 while not walking)
 //   nf       planned contact of each foot at t (1 / 0)
 //   1        walking (1 / 0)
+//   nf       without the MPC only: detected contact of each foot (1 / 0)
 //   na       previous action (clipped)
 //
 // Action (na = 2 nf + 4), each in [-1, 1] and scaled by the planner's
@@ -33,6 +36,11 @@
 //   1        body height
 //   2        body roll, pitch
 //   1        step height
+// Without the MPC (na = 3 nf + 11) followed by:
+//   3        base linear acceleration (yaw-aligned base frame)
+//   3        base angular acceleration (yaw-aligned base frame)
+//   nf       touchdown height per foot
+//   1        stepping frequency
 
 #include "whole_body_controller/mpc/locomotion_planner.hpp"
 
@@ -59,6 +67,7 @@ struct PolicyInput {
   Eigen::Vector3d base_ang_vel = Eigen::Vector3d::Zero();  // LOCAL
   Eigen::VectorXd joint_pos;  // config order
   Eigen::VectorXd joint_vel;  // config order
+  std::vector<bool> contacts; // detected, per foot (only without the MPC)
   VelocityCommand command;
 };
 
