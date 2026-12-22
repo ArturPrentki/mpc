@@ -226,9 +226,9 @@ class Go2ResidualEnv(DirectRLEnv):
             "foot_slip": c.rew_foot_slip * slip,
             "mpc_failure": c.rew_mpc_failure * self._mpc_failed,
         }
-        reward = sum(terms.values()) * self.step_dt
-        reward += c.rew_termination * self.reset_terminated.float()
+        terms = {k: v * self.step_dt for k, v in terms.items()}
         terms["termination"] = c.rew_termination * self.reset_terminated.float()
+        reward = sum(terms.values())
         for k, v in terms.items():
             self._episode_sums.setdefault(k, torch.zeros(self.num_envs, device=self.device))
             self._episode_sums[k] += v
