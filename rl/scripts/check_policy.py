@@ -61,7 +61,7 @@ def episode(urdf, yamls, command, push_at, policy, seconds=6.0, noise=None,
             step=None, armature=0.0, record=None):
     names = wbc_py.build_config(wbc_py.load_params(yamls)).core.robot.joint_names
     stack = WbcStack(urdf, yamls, 1, list(names), DT, noise=noise or NoiseCfg.none())
-    sim = wbc_py.ContactSim(open(urdf).read(), stack.config.core.robot)
+    sim = wbc_py.ContactSim(open(urdf, encoding="utf-8").read(), stack.config.core.robot)
     sim.reset(np.asarray(stack.batch.stand_configuration()))
     sim.set_armature(armature)
 

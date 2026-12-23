@@ -11,9 +11,12 @@ RL + WBC policies only.
 
 import argparse
 import os
+import subprocess
 import sys
 
-from isaaclab.app import AppLauncher
+CHECK_ONLY = "--check-only"  # internal: the check simulator in its own process
+if CHECK_ONLY not in sys.argv:
+    from isaaclab.app import AppLauncher
 
 ap = argparse.ArgumentParser(description=__doc__,
                              formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -25,21 +28,35 @@ ap.add_argument("--armature", type=float, default=None,
 ap.add_argument("--friction", type=float, default=None,
                 help="foot-ground friction in Isaac Sim (default 1)")
 ap.add_argument("--robots", type=int, default=8, help="per command and controller")
-AppLauncher.add_app_launcher_args(ap)
+ap.add_argument(CHECK_ONLY, action="store_true", help=argparse.SUPPRESS)
+if CHECK_ONLY not in sys.argv:
+    AppLauncher.add_app_launcher_args(ap)
 args = ap.parse_args()
-args.headless = True
-app = AppLauncher(args).app
+if not args.check_only:
+    # Started before Isaac Sim, so that it runs in a clean environment
+    cmd_line = [sys.executable, os.path.abspath(__file__), args.policy, CHECK_ONLY]
+    if args.armature is not None:
+        cmd_line += ["--armature", str(args.armature)]
+    check_process = subprocess.Popen(cmd_line, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, encoding="utf-8",
+                                     errors="replace")
+    args.headless = True
+    app = AppLauncher(args).app
 
-import gymnasium as gym  # noqa: E402
+    import gymnasium as gym  # noqa: E402
+    import torch  # noqa: E402
+
 import numpy as np  # noqa: E402
 import onnxruntime as ort  # noqa: E402
-import torch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
-import go2_residual  # noqa: E402, F401
 import check_policy as cp  # noqa: E402
-from go2_residual.env_cfg import Go2WbcEnvCfg  # noqa: E402
+if not args.check_only:
+    import go2_residual  # noqa: E402, F401
+    from go2_residual.env_cfg import Go2WbcEnvCfg  # noqa: E402
+
+TRAINING_ARMATURE = 0.01  # env_cfg.py; checked in main()
 
 COMMANDS = [("stand", 0, 0, 0), ("forward 0.3", 0.3, 0, 0), ("forward 0.6", 0.6, 0, 0),
             ("backward 0.3", -0.3, 0, 0), ("sideways 0.2", 0, 0.2, 0),
@@ -153,9 +170,19 @@ def line(label, e, fell, slip=None):
     return text + (f"  {fell} fell" if fell else "")
 
 
+def check_only():
+    armature = TRAINING_ARMATURE if args.armature is None else args.armature
+    for c in COMMANDS:
+        for who, pol in (("policy", policy), ("trot", None)):
+            print(line(f"{c[0]:12s} {who:6s} check", *run_check(c[1:], pol, armature)),
+                  flush=True)
+
+
 def main():
     cfg = make_cfg()
     armature = cfg.robot.actuators["legs"].armature
+    if args.armature is None and armature != TRAINING_ARMATURE:
+        sys.exit(f"update TRAINING_ARMATURE: env_cfg.py has {armature}")
     isaac = run_isaac(cfg)
     print(f"\nCOMPARISON  armature {armature}, Isaac Sim: "
           f"{'training conditions' if args.training else 'no noise, nominal robot'}, "
@@ -164,13 +191,16 @@ def main():
     print(f"{'':28s} {'vx':>6s} {'vy':>6s} {'wz':>6s}   {'v':>6s} {'wz':>6s}  "
           f"{'height':>6s}  {'slip':>6s}")
     for c in COMMANDS:
-        for who, pol in (("policy", policy), ("trot", None)):
-            e, fell, slip = isaac[c[0], who]
-            print(line(f"{c[0]:12s} {who:6s} isaac", e, fell, slip))
-            e, fell = run_check(c[1:], pol, armature)
-            print(line(f"{'':12s} {'':6s} check", e, fell), flush=True)
+        for who in ("policy", "trot"):
+            print(line(f"{c[0]:12s} {who:6s} isaac", *isaac[c[0], who]), flush=True)
+    print(check_process.communicate()[0].rstrip())
+    if check_process.returncode:
+        print(f"check simulator: exit code {check_process.returncode}")
     print("DONE", flush=True)
 
 
-main()
-app.close()
+if args.check_only:
+    check_only()
+else:
+    main()
+    app.close()

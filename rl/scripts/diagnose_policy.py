@@ -56,7 +56,7 @@ def run(job):
     noise = NoiseCfg.none() if seed is None else NoiseCfg()
     st = WbcStack(urdf, yamls, 1, list(names), cp.DT, noise=noise, num_threads=1,
                   seed=seed or 0)
-    with open(urdf) as f:
+    with open(urdf, encoding="utf-8") as f:
         sim = wbc_py.ContactSim(f.read(), st.config.core.robot)
     sim.reset(np.asarray(st.batch.stand_configuration()))
     sim.set_armature(_armature)
