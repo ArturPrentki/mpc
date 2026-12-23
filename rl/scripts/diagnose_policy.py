@@ -33,10 +33,12 @@ GROUPS = {
 }
 NA = 23
 _policy = None
+_armature = 0.01
 
 
-def _init(path):
-    global _policy
+def _init(path, armature):
+    global _policy, _armature
+    _armature = armature
     import onnxruntime as ort
 
     opt = ort.SessionOptions()
@@ -57,6 +59,7 @@ def run(job):
     with open(urdf) as f:
         sim = wbc_py.ContactSim(f.read(), st.config.core.robot)
     sim.reset(np.asarray(st.batch.stand_configuration()))
+    sim.set_armature(_armature)
 
     def state():
         q, v = sim.q, sim.v
@@ -116,6 +119,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("policy")
     ap.add_argument("--trials", type=int, default=8)
+    ap.add_argument("--armature", type=float, default=0.01,
+                    help="reflected motor inertia of the joints [kg m^2]")
     args = ap.parse_args()
     limits = wbc_py.load_params(cp.WBC_YAMLS)["command"]
     top, one, zero = limits["max_vx"], np.ones(NA), np.zeros(NA)
@@ -132,7 +137,7 @@ def main():
         cases.append(("full speed, one group off", f"no {name}", top, gain))
     jobs = [((top, 0.0, 0.0), None, one, 4.0)]
     jobs += [((c[2], 0.0, 0.0), s + 1, c[3], 4.0) for c in cases for s in range(args.trials)]
-    with Pool(min(os.cpu_count() or 1, 16), _init, (os.path.abspath(args.policy),)) as p:
+    with Pool(min(os.cpu_count() or 1, 16), _init, (os.path.abspath(args.policy), args.armature)) as p:
         res = p.map(run, jobs, chunksize=1)
 
     first = res[0]

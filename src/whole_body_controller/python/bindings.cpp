@@ -365,6 +365,7 @@ public:
     sim_.step(c, dt);
   }
   void setStep(double x, double height) { sim_.setStep(x, height); }
+  void setArmature(double a) { sim_.armature = a; }
   void push(const Eigen::Vector3d &dv) { sim_.push(dv, Eigen::Vector3d::Zero()); }
   Eigen::VectorXd q() const { return sim_.q; }
   Eigen::VectorXd v() const { return sim_.v; }
@@ -552,6 +553,8 @@ PYBIND11_MODULE(_wbc, m) {
       .def("reset", &PySim::reset)
       .def("step", &PySim::step)
       .def("push", &PySim::push)
+      .def("set_armature", &PySim::setArmature, py::arg("inertia"),
+           "Reflected motor inertia of every joint [kg m^2], 0 by default")
       .def("set_step", &PySim::setStep, py::arg("x"), py::arg("height"),
            "Raises the ground by height [m] from world x on")
       .def_property_readonly("q", &PySim::q)

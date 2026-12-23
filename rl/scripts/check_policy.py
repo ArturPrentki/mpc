@@ -58,11 +58,12 @@ def xyzw_to_wxyz(q):
 
 
 def episode(urdf, yamls, command, push_at, policy, seconds=6.0, noise=None,
-            step=None):
+            step=None, armature=0.0):
     names = wbc_py.build_config(wbc_py.load_params(yamls)).core.robot.joint_names
     stack = WbcStack(urdf, yamls, 1, list(names), DT, noise=noise or NoiseCfg.none())
     sim = wbc_py.ContactSim(open(urdf).read(), stack.config.core.robot)
     sim.reset(np.asarray(stack.batch.stand_configuration()))
+    sim.set_armature(armature)
 
     if step:
         sim.set_step(0.6, step)
@@ -139,6 +140,9 @@ def main():
     ap.add_argument("--yaml", nargs="*", help="controller YAMLs instead of the mode's")
     ap.add_argument("--urdf", default=DEFAULT_URDF)
     ap.add_argument("--out", help="write <out>.onnx and <out>.yaml for the robot")
+    ap.add_argument("--armature", type=float, default=0.01,
+                    help="reflected motor inertia of the joints [kg m^2], which "
+                         "the controller's model lacks; Isaac Sim has the same")
     ap.add_argument("--noisy", action="store_true", help="estimator/drive noise on")
     args = ap.parse_args()
     if not args.yaml:
@@ -172,7 +176,7 @@ def main():
           f"{'|a| mean':>8s} {'|a| max':>7s} {'sat':>5s} {'mpc fail':>8s}")
     worse = []
     for name, cmd, push, *step in SCENARIOS:
-        kw = dict(noise=noise, step=step[0] if step else None)
+        kw = dict(noise=noise, step=step[0] if step else None, armature=args.armature)
         base = episode(args.urdf, base_yaml, cmd, push, None, **kw)
         rl = episode(args.urdf, args.yaml, cmd, push, policy, **kw)
         runs = [("mpc", base), ("policy", rl)]

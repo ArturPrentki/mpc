@@ -78,6 +78,11 @@ If the checker reports a failure, `rl/scripts/diagnose_policy.py <policy.onnx>`
 prints a time line of the full-speed start, the success rate at each speed over
 several noisy runs, and which group of actions causes the failure.
 
+Both scripts simulate a reflected motor inertia of 0.01 kg m^2 per joint, like
+Isaac Sim (`armature` in `env_cfg.py`); the controller's model has none. It
+triples the inertia the knee motor sees. Try `--armature 0` and `0.02` too: the
+real value isn't known exactly.
+
 The first policy (3000 iterations, reward 40.7) tipped over there at full
 speed: it started with maximum forward acceleration, step length and body
 height, until the feet came off. Hence the smaller action limits, the costs on

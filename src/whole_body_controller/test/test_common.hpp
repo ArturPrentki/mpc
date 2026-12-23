@@ -137,6 +137,10 @@ public:
   double max_friction_ratio = 0.0;
   double friction_min_normal_force = 1.0;
 
+  // Reflected motor inertia added to every joint [kg m^2]. The controller's
+  // model does not have it.
+  double armature = 0.0;
+
   // Applies a joint command like a drive with software PD would.
   void step(const JointCommand &cmd, double dt) {
     Eigen::VectorXd qj(robot_.nj()), vj(robot_.nj());
@@ -153,6 +157,7 @@ public:
     M_ = data_.M;
     M_.triangularView<Eigen::StrictlyLower>() =
         M_.transpose().triangularView<Eigen::StrictlyLower>();
+    M_.diagonal().tail(robot_.nj()).array() += armature;
     const Eigen::VectorXd nle = pinocchio::nonLinearEffects(model_, data_, q, v);
     pinocchio::computeJointJacobians(model_, data_, q);
     pinocchio::forwardKinematics(model_, data_, q, v,
