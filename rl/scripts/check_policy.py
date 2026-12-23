@@ -90,7 +90,12 @@ def episode(urdf, yamls, command, push_at, policy, seconds=6.0, noise=None,
             failures += int(not stack.plan(act)[0])
         tau = stack.control(*state())
         if stack.safety[0] == 2:
-            return dict(ok=False, reason="safety damping", t=k * DT)
+            # The WBC core latches damping for two reasons
+            tilt = np.arccos(np.clip(_rot(sim.q[3:7])[2, 2], -1.0, 1.0))
+            why = (f"tipped over ({np.degrees(tilt):.0f} deg)"
+                   if tilt > 0.95 * stack.params["safety"]["max_tilt"]
+                   else "WBC solver failed")
+            return dict(ok=False, reason=f"safety damping, {why}", t=k * DT)
         sim.step(tau[0, stack.sim_from_cfg], z, z, z, z, DT)
         if push_at is not None and abs(k * DT - push_at) < DT / 2:
             sim.push(np.array([0.5, 0.3, 0.0]))
