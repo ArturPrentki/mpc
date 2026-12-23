@@ -89,6 +89,14 @@ class Go2ResidualEnv(DirectRLEnv):
         self._prev_actions = torch.zeros_like(self._actions)
         self._commands = torch.zeros(n, 3, device=self.device)
         self._command_timer = torch.zeros(n, device=self.device)
+        # What the reward tracks: the command after the planner's acceleration
+        # limit (LocomotionPlanner ramps it the same way). Tracking the raw
+        # command would reward jumping off as hard as possible.
+        self._ramped_commands = torch.zeros(n, 3, device=self.device)
+        ramp = self.stack.params["command"]
+        self._command_step = self.step_dt * torch.tensor(
+            [ramp["max_lin_acc"], ramp["max_lin_acc"], ramp["max_yaw_acc"]],
+            device=self.device, dtype=torch.float32)
         self._cmd_limits = torch.tensor(self.stack.command_limits, device=self.device,
                                         dtype=torch.float32)
         self._mpc_failed = torch.zeros(n, device=self.device)
@@ -157,6 +165,7 @@ class Go2ResidualEnv(DirectRLEnv):
                          self._np(root[:, 3:7]), self._np(joint_pos), self._np(joint_vel))
         self._actions[env_ids] = 0.0
         self._prev_actions[env_ids] = 0.0
+        self._ramped_commands[env_ids] = 0.0
         self._safety_tripped[env_ids] = False
         self._resample_commands(env_ids)
         self.stack.set_commands(self._np(self._commands))
@@ -170,6 +179,8 @@ class Go2ResidualEnv(DirectRLEnv):
         if len(expired) > 0:
             self._resample_commands(expired)
             self.stack.set_commands(self._np(self._commands))
+        self._ramped_commands += torch.clamp(self._commands - self._ramped_commands,
+                                             -self._command_step, self._command_step)
         ok = self.stack.plan(self._actions.detach().cpu().numpy())
         self._mpc_failed[:] = torch.from_numpy(~ok).to(self.device, torch.float32)
 
@@ -204,17 +215,19 @@ class Go2ResidualEnv(DirectRLEnv):
         cy, sy = torch.cos(yaw), torch.sin(yaw)
         v_yaw = torch.stack([cy * vw[:, 0] + sy * vw[:, 1],
                              -sy * vw[:, 0] + cy * vw[:, 1]], dim=-1)
-        lin_err = torch.sum((self._commands[:, :2] - v_yaw) ** 2, dim=1)
-        ang_err = (self._commands[:, 2] - d.root_link_ang_vel_w[:, 2]) ** 2
+        lin_err = torch.sum((self._ramped_commands[:, :2] - v_yaw) ** 2, dim=1)
+        ang_err = (self._ramped_commands[:, 2] - d.root_link_ang_vel_w[:, 2]) ** 2
 
         forces = self._contact.data.net_forces_w[:, self._feet, 2]
         in_contact = forces > 1.0
+        height_err = (d.root_link_pos_w[:, 2] - self._terrain.env_origins[:, 2]
+                      - self._stand_height + c.spawn_clearance)
         foot_vel = d.body_lin_vel_w[:, self._feet_robot, :2]
         slip = torch.sum(torch.sum(foot_vel ** 2, dim=-1) * in_contact, dim=1)
 
         terms = {
             "track_lin_vel": c.rew_track_lin_vel * torch.exp(-lin_err / c.track_sigma),
-            "track_ang_vel": c.rew_track_ang_vel * torch.exp(-ang_err / c.track_sigma),
+            "track_ang_vel": c.rew_track_ang_vel * torch.exp(-ang_err / c.track_sigma_ang),
             "lin_vel_z": c.rew_lin_vel_z * d.root_link_lin_vel_b[:, 2] ** 2,
             "ang_vel_xy": c.rew_ang_vel_xy * torch.sum(d.root_link_ang_vel_b[:, :2] ** 2, 1),
             "flat_orientation": c.rew_flat_orientation * torch.sum(
@@ -224,6 +237,8 @@ class Go2ResidualEnv(DirectRLEnv):
                 (self._actions - self._prev_actions) ** 2, 1),
             "torque": c.rew_torque * torch.sum(d.applied_torque ** 2, 1),
             "foot_slip": c.rew_foot_slip * slip,
+            "base_height": c.rew_base_height * height_err ** 2,
+            "no_contact": c.rew_no_contact * (~in_contact.any(dim=1)).float(),
             "mpc_failure": c.rew_mpc_failure * self._mpc_failed,
         }
         terms = {k: v * self.step_dt for k, v in terms.items()}

@@ -202,6 +202,7 @@ class Go2ResidualEnvCfg(DirectRLEnvCfg):
     rew_track_lin_vel: float = 1.5
     rew_track_ang_vel: float = 0.75
     track_sigma: float = 0.25
+    track_sigma_ang: float = 0.25
     rew_lin_vel_z: float = -1.0
     rew_ang_vel_xy: float = -0.05
     rew_flat_orientation: float = -1.0
@@ -209,6 +210,8 @@ class Go2ResidualEnvCfg(DirectRLEnvCfg):
     rew_action_rate: float = -0.02
     rew_torque: float = -2.0e-5
     rew_foot_slip: float = -0.1
+    rew_base_height: float = 0.0     # squared deviation from the nominal height [m]
+    rew_no_contact: float = 0.0      # all feet off the ground
     rew_mpc_failure: float = -1.0
     rew_termination: float = -20.0   # one-off on falls / safety trips
 
@@ -280,15 +283,24 @@ class Go2WbcEnvCfg(Go2ResidualEnvCfg):
     action_space = 23
     state_space = 76 + 11
 
-    # The policy has to balance the robot itself: actions are not corrections
-    # to stay away from, only their size and jumps cost a little.
-    rew_action: float = -0.01
-    rew_action_rate: float = -0.01
+    # The first policy (action and rate cost 0.01, no height or contact terms)
+    # kept several actions at their limits and started walking by stretching
+    # the legs until the feet came off. Fine in PhysX, but it tipped over in
+    # check_policy.py. The trot (zero action) walks by itself, so large
+    # actions must pay off.
+    rew_action: float = -0.05
+    rew_action_rate: float = -0.03
+    rew_base_height: float = -50.0
+    rew_no_contact: float = -2.0
+    # With 0.25, a yaw rate error of 0.08 rad/s costs only 2.5%
+    track_sigma_ang: float = 0.05
 
 
 @configclass
 class Go2WbcRoughEnvCfg(Go2WbcEnvCfg):
     """Blind RL + WBC on mild rough terrain."""
+
+    rew_base_height: float = 0.0  # the ground height under the robot varies
 
     def __post_init__(self):
         super().__post_init__()

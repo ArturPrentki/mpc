@@ -65,8 +65,9 @@ docker compose -f rl/docker/docker-compose.yml run --rm --entrypoint bash train
 
 Checkpoints, TensorBoard logs and exported policies go to `logs/` in the
 repository on the host. `rl/` is mounted too, so you can edit the task
-(rewards, randomization) without rebuilding. Changes to
-`src/whole_body_controller` or the robot config need a rebuild.
+(rewards, randomization) without rebuilding, and so are the controller
+settings in `src/go2_description/config`. Changes to
+`src/whole_body_controller` or the URDF need a rebuild.
 
 ## Moving to another machine
 

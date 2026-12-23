@@ -74,6 +74,16 @@ python3 rl/scripts/check_policy.py logs/rsl_rl/go2_wbc/<run>/exported/policy.onn
 checker compares the policy with the plain MPC and with the zero-action trot:
 a policy that doesn't beat the trot has learned nothing useful.
 
+If the checker reports a failure, `rl/scripts/diagnose_policy.py <policy.onnx>`
+prints a time line of the full-speed start, the success rate at each speed over
+several noisy runs, and which group of actions causes the failure.
+
+The first policy (3000 iterations, reward 40.7) tipped over there at full
+speed: it started with maximum forward acceleration, step length and body
+height, until the feet came off. Hence the smaller action limits, the costs on
+actions, body height and flight, and a reward that tracks the speed command
+after the planner's acceleration limit.
+
 The controller stack costs about half as much CPU per environment as with the
 MPC, so roughly twice as many environments fit on the same cores.
 

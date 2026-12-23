@@ -34,6 +34,8 @@ services:
       - ../../logs:/workspace/mpc/logs
       # live-edit the task without rebuilding (comment out for a frozen image)
       - ../../rl:/workspace/mpc/rl
+      # controller settings (gait, action limits) too
+      - ../../src/go2_description/config:/workspace/mpc/src/go2_description/config
       # GUI (non-headless runs): `xhost +local:` on the host first
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       # Isaac Sim caches: much faster second start

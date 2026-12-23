@@ -20,12 +20,12 @@ whole_body_controller:
       mode: "wbc"
       observation_version: 1
       limits:
-        foothold: 0.12
-        body_height: 0.06
-        orientation: 0.3
+        foothold: 0.08
+        body_height: 0.03
+        orientation: 0.2
         step_height: 0.06
-        lin_acc: 4.0
-        ang_acc: 15.0
+        lin_acc: 3.0
+        ang_acc: 10.0
         touchdown_height: 0.05
         gait_rate: 0.3
       observation:
