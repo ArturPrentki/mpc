@@ -58,7 +58,7 @@ def xyzw_to_wxyz(q):
 
 
 def episode(urdf, yamls, command, push_at, policy, seconds=6.0, noise=None,
-            step=None, armature=0.0):
+            step=None, armature=0.0, record=None):
     names = wbc_py.build_config(wbc_py.load_params(yamls)).core.robot.joint_names
     stack = WbcStack(urdf, yamls, 1, list(names), DT, noise=noise or NoiseCfg.none())
     sim = wbc_py.ContactSim(open(urdf).read(), stack.config.core.robot)
@@ -115,6 +115,8 @@ def episode(urdf, yamls, command, push_at, policy, seconds=6.0, noise=None,
             c, s_ = np.cos(yaw), np.sin(yaw)
             vy = np.array([c * vw[0] + s_ * vw[1], -s_ * vw[0] + c * vw[1], wz])
             vel_err.append(vy - cmd)
+            if record is not None and k % 10 == 0:
+                record.append([*(vy - cmd), h])
     e = np.array(vel_err)
     a = np.array(actions)
     return dict(ok=True, rms_vel_err=np.sqrt((e[:, :2] ** 2).sum(1).mean()),
